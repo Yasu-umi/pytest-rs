@@ -190,6 +190,9 @@ jobs:
               assert x > 0
           EOF
           ../smokevenv/bin/pytest-rs test_smoke.py
+          ../smokevenv/bin/python -m pytest_rs test_smoke.py
+          # Spawned workers start `<python> -m pytest_rs` (not the fork path).
+          PYTEST_RS_DIST_SPAWN=1 ../smokevenv/bin/pytest-rs -n 2 test_smoke.py
 
       - name: smoke test (standalone `import pytest`, no engine)
         # Proves the site-packages `pytest` package the wheel now ships
