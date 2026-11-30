@@ -66,13 +66,17 @@ fn host_launcher(python: &Path) -> std::io::Result<PathBuf> {
 /// The launcher's text. A `#!<python>` script, like a pip console script,
 /// so the runner is the shebang's direct child: going through `/bin/sh`
 /// (bash on macOS) makes pexpect-driven `--pdb` sessions hang after EOF.
+/// Like a console script it guards on `__name__`: the script is `__main__`,
+/// which multiprocessing / anyio worker processes re-import.
 /// An interpreter path a shebang can't hold (whitespace, or longer than
 /// Linux's 255-byte limit leaves room for) falls back to `/bin/sh` the way
 /// pip's launchers do.
 fn launcher_script(python: &Path) -> String {
     let python = python.to_string_lossy();
     if python.len() < 200 && !python.contains(char::is_whitespace) {
-        format!("#!{python}\nimport sys\nfrom pytest_rs.__main__ import main\nsys.exit(main())\n")
+        format!(
+            "#!{python}\nimport sys\nfrom pytest_rs.__main__ import main\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+        )
     } else {
         let quoted = python.replace('\'', r"'\''");
         format!("#!/bin/sh\nexec '{quoted}' -m pytest_rs \"$@\"\n")
