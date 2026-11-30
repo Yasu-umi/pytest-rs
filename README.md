@@ -64,7 +64,7 @@ Which names to override is just "whichever of pytest-rs's own bundled distributi
 ### Requirements
 
 - Linux or macOS (no Windows support yet)
-- CPython 3.13+ (any build: the wheel is an abi3 extension module, so no shared libpython is needed)
+- CPython 3.13+ (any build: the engine is an extension module, so no shared libpython is needed)
 - `pytest-rs` is a console script for `python -m pytest_rs`; either form runs the engine inside that environment's `python`
 
 ### Bundled plugins

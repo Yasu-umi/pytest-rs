@@ -614,7 +614,6 @@ dependencies = [
 name = "pytest-rs-py"
 version = "0.0.17"
 dependencies = [
- "pyo3",
  "pytest-rs",
  "pytest-rs-core",
 ]

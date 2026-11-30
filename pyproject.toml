@@ -37,11 +37,11 @@ pytest-rs = "pytest_rs.__main__:main"
 # libpython: on Linux a shared libpython runs Python code 10-25% slower than
 # the statically linked `python` most distributions ship (#148). The
 # `pytest-rs` command above is a console script for `python -m pytest_rs`.
-# `abi3`: one wheel per platform covers every CPython >= 3.13.
+# Wheels are per CPython minor, not abi3: the stable ABI made a
+# fixture-heavy run 2-3% slower on Linux (measured for #148).
 [tool.maturin]
 bindings = "pyo3"
 manifest-path = "crates/pytest-rs-py/Cargo.toml"
-features = ["abi3"]
 python-source = "crates/pytest-rs-core/py"
 module-name = "pytest_rs._engine"
 include = [

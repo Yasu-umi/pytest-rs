@@ -140,14 +140,13 @@ jobs:
           # regressions. The scoreboard is refreshed and committed by main CI.
 
   wheels:
-    name: wheel ${{ matrix.platform.name }}
+    name: wheel ${{ matrix.platform.name }} py${{ matrix.python-version }}
     needs: check-version
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # abi3: one wheel per platform serves every CPython >= 3.13; it is
-        # built against the oldest and smoke-tested on each.
+        python-version: ["3.13", "3.14", "3.15"]
         platform:
           - { name: linux-x86_64, runner: ubuntu-latest, manylinux: "2_28" }
           - { name: linux-aarch64, runner: ubuntu-24.04-arm, manylinux: "2_28" }
@@ -157,7 +156,7 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
 
       # The macos runner's system rustc lags behind the workspace's
       # rust-version (container builds bring their own toolchain).
@@ -166,17 +165,15 @@ jobs:
       - uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --release -o dist -i python3.13
+          args: --release -o dist -i python${{ matrix.python-version }}
           manylinux: ${{ matrix.platform.manylinux }}
 
       - uses: astral-sh/setup-uv@v10.3.3
 
       - name: smoke test (install wheel into a fresh venv and run it)
         run: |
-          for v in 3.13 3.14 3.15; do
-            uv venv --python "$v" "smokevenv-$v"
-            uv pip install --python "smokevenv-$v/bin/python" dist/*.whl
-          done
+          uv venv --python ${{ matrix.python-version }} smokevenv
+          uv pip install --python smokevenv/bin/python dist/*.whl
           mkdir smoke && cd smoke
           cat > test_smoke.py <<'EOF'
           import pytest
@@ -192,7 +189,7 @@ jobs:
           def test_param(x):
               assert x > 0
           EOF
-          for v in 3.13 3.14 3.15; do ../smokevenv-$v/bin/pytest-rs test_smoke.py; done
+          ../smokevenv/bin/pytest-rs test_smoke.py
 
       - name: smoke test (standalone `import pytest`, no engine)
         # Proves the site-packages `pytest` package the wheel now ships
@@ -200,7 +197,7 @@ jobs:
         # zero pytest-rs binary involvement -- the scenario a subprocess-based
         # test (e.g. `import pytest; pytest.raises(...)`) actually needs.
         run: |
-          for v in 3.13 3.14 3.15; do smokevenv-$v/bin/python -c "
+          smokevenv/bin/python -c "
           import pytest
 
           with pytest.raises(ValueError):
@@ -216,7 +213,7 @@ jobs:
               pass
 
           print('standalone import pytest: OK')
-          "; done
+          "
 
       - name: smoke test (standalone import of the shipped plugin shims)
         # The natively-reimplemented plugins are also shipped as real
@@ -227,18 +224,18 @@ jobs:
         # dir lands at site-packages/crates/<crate>/py/<pkg>/ -- in the wheel
         # but not importable. This step is the regression detector for that.
         run: |
-          for v in 3.13 3.14 3.15; do smokevenv-$v/bin/python -c "
+          smokevenv/bin/python -c "
           import pytest_asyncio, pytest_benchmark, pytest_cov, pytest_mock
           from pytest_benchmark.fixture import BenchmarkFixture
           from pytest_mock import MockerFixture
 
           assert hasattr(pytest_mock.plugin, '_configure')
           print('standalone import of plugin shims: OK')
-          "; done
+          "
 
       - uses: actions/upload-artifact@v7
         with:
-          name: wheel-${{ matrix.platform.name }}
+          name: wheel-${{ matrix.platform.name }}-py${{ matrix.python-version }}
           path: dist/*.whl
 
   sdist:

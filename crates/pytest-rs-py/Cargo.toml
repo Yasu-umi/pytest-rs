@@ -19,12 +19,6 @@ crate-type = ["cdylib"]
 [dependencies]
 pytest-rs = { path = "../pytest-rs" }
 pytest-rs-core = { workspace = true }
-# Only for the `abi3` feature; code uses pyo3 through pytest_rs_core::pyo3.
-pyo3 = { workspace = true }
-
-[features]
-# One wheel for every CPython >= 3.13 (stable ABI) instead of one per minor.
-abi3 = ["pyo3/abi3-py313"]
 
 [lints]
 workspace = true
