@@ -1,0 +1,18 @@
+# Experimental wheel for issue #148: the engine hosted by the user's python.
+# Not published; built only to measure against the pytest-rs-bin wheel.
+[build-system]
+requires = ["maturin>=1.16,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "pytest-rs-host"
+version = "0.0.17"
+requires-python = ">=3.13"
+
+[project.scripts]
+pytest-rs-host = "pytest_rs.__main__:main"
+
+[tool.maturin]
+bindings = "pyo3"
+python-source = "python"
+module-name = "pytest_rs._engine"
