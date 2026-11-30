@@ -1410,7 +1410,7 @@ impl WorkerOwner {
     }
 
     fn spawn(&self) -> std::io::Result<WorkerProc> {
-        let exe = std::env::current_exe()?;
+        let exe = crate::runner_exe::runner_exe()?;
         let argv = self.rewrite_argv_for_rsync();
         let mut command = Command::new(exe);
         command

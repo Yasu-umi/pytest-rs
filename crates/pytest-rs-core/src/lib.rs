@@ -16,6 +16,7 @@ pub mod python;
 pub mod report;
 pub mod request;
 pub mod runner;
+pub mod runner_exe;
 pub mod session;
 pub mod tw;
 #[cfg(feature = "xdist")]

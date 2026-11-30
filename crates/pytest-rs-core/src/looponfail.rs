@@ -24,7 +24,7 @@ type Snapshot = HashMap<PathBuf, (SystemTime, u64)>;
 /// loops until SIGINT).
 pub fn run(config: &Config, argv: &[String]) -> i32 {
     crate::tw::set_enabled(crate::tw::should_colorize(config.get_value("color")));
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&argv[0]));
+    let exe = crate::runner_exe::runner_exe().unwrap_or_else(|_| PathBuf::from(&argv[0]));
     let child_args: Vec<String> = argv[1..]
         .iter()
         .filter(|a| a.as_str() != "-f" && a.as_str() != "--looponfail")
