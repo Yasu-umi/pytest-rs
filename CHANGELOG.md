@@ -23,6 +23,14 @@ as the GitHub release notes (auto-generated notes are the fallback).
 - Wheels are built for CPython 3.13–3.15 (not free-threaded). Other
   interpreters install from the sdist, which needs a Rust toolchain.
 
+### Fixed
+
+- The shim packages are extracted into the same private per-user directory
+  as the launcher, not a `/tmp/pytest-rs-<version>-<hash>` directory shared
+  by every user: a second user on a Linux machine could not run pytest-rs,
+  and imported code from a directory another user owned (#150). A directory
+  another user owns or can write is refused with an error.
+
 ## v0.0.17 (2026-11-26)
 
 ### Added
