@@ -75,6 +75,8 @@ class TestPythonHost(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+                if proc.stdout is not None:
+                    proc.stdout.close()
 
     def test_panic_exits_101(self) -> None:
         """A Rust panic (pyo3's PanicException) exits 101, like the binary."""
