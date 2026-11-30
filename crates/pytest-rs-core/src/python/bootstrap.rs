@@ -68,8 +68,15 @@ if _venv:
 }
 
 /// Set up the embedded interpreter for a run: write the pytest shim package
-/// to a temp dir and prepend it to sys.path so `import pytest` resolves to us.
+/// to the per-user directory and prepend it to sys.path so `import pytest` resolves to us.
 pub fn install_shim(py: Python<'_>) -> PyResult<PathBuf> {
+    // The shims are imported without being read first: refuse to use a
+    // directory another user owns or can write.
+    crate::user_dir::ensure().map_err(|err| {
+        pyo3::exceptions::PyOSError::new_err(format!(
+            "pytest-rs cannot use its per-user directory for the pytest shims: {err}"
+        ))
+    })?;
     let shim_root = shim_root();
     for (rel, content) in SHIM_FILES {
         let path = shim_root.join(rel);

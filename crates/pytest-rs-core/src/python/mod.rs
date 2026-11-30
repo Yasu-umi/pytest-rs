@@ -39,9 +39,12 @@ pub use services::*;
 ///
 /// Plugin crates share the same root and go through the same `write_shim_file`,
 /// so only the first invocation after a new build pays the extraction cost.
+///
+/// It lives in the per-user directory (`user_dir`), which `install_shim`
+/// creates and checks before anything is written or imported from here.
 pub fn shim_root() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "pytest-rs-{}-{:016x}",
+    crate::user_dir::path().join(format!(
+        "shims-{}-{:016x}",
         env!("CARGO_PKG_VERSION"),
         SHIM_CONTENT_HASH
     ))

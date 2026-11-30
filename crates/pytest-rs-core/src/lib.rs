@@ -19,6 +19,7 @@ pub mod runner;
 pub mod runner_exe;
 pub mod session;
 pub mod tw;
+pub mod user_dir;
 #[cfg(feature = "xdist")]
 pub mod worker;
 

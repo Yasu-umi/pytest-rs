@@ -40,51 +40,13 @@ pub fn runner_command() -> std::io::Result<std::process::Command> {
 }
 
 /// A single executable path that starts this runner (`PYTEST_RS_EXE`).
-/// Under a python host this is a launcher script in a private per-user
-/// directory, written on first use.
+/// Under a python host this is a launcher script in the private per-user
+/// directory (`user_dir`), written on first use.
 pub fn runner_exe() -> std::io::Result<PathBuf> {
     match host_python() {
         None => std::env::current_exe(),
-        Some(python) => host_launcher(&launcher_dir()?, python),
+        Some(python) => host_launcher(&crate::user_dir::ensure()?, python),
     }
-}
-
-/// `$XDG_RUNTIME_DIR/pytest-rs`, else `<temp>/pytest-rs-<uid>`: owned by
-/// this user and not writable by anyone else, since its scripts are run
-/// without being read first. A shared directory would also fail for the
-/// second user on a machine (the first one owns it).
-fn launcher_dir() -> std::io::Result<PathBuf> {
-    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-        Some(runtime) => PathBuf::from(runtime).join("pytest-rs"),
-        None => std::env::temp_dir().join(format!("pytest-rs-{}", current_uid())),
-    };
-    ensure_private_dir(&dir)?;
-    Ok(dir)
-}
-
-#[allow(unsafe_code)]
-fn current_uid() -> u32 {
-    // SAFETY: getuid(2) takes no arguments and cannot fail.
-    unsafe { libc::getuid() }
-}
-
-/// Create `dir` (mode 0700) unless it exists, then refuse it unless it is a
-/// real directory owned by this user with no group/other write permission.
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(err),
-    }
-    let meta = std::fs::symlink_metadata(dir)?;
-    if !meta.is_dir() || meta.uid() != current_uid() || meta.mode() & 0o022 != 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!("{} is not a private directory of this user", dir.display()),
-        ));
-    }
-    Ok(())
 }
 
 /// `<dir>/pytest-rs-<hash>`: the launcher for `python`, keyed by the
@@ -138,7 +100,8 @@ fn launcher_script(python: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_private_dir, host_launcher, launcher_script};
+    use super::{host_launcher, launcher_script};
+    use crate::user_dir::ensure_private_dir;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
@@ -192,21 +155,6 @@ mod tests {
         );
         // Reused, not rewritten, on the next call.
         assert_eq!(host_launcher(&dir, &fake_python).unwrap(), launcher);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn launcher_dir_is_created_private_and_a_writable_one_is_refused() {
-        let root = scratch("perm");
-        let private = root.join("private");
-        ensure_private_dir(&private).unwrap();
-        let mode = std::fs::metadata(&private).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
-        let shared = root.join("shared");
-        std::fs::create_dir(&shared).unwrap();
-        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let err = ensure_private_dir(&shared).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
