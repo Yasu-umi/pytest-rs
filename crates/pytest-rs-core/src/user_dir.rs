@@ -9,16 +9,29 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-/// `$XDG_RUNTIME_DIR/pytest-rs` when that is set (a per-user 0700 tmpfs on
-/// systemd Linux), else `<temp dir>/pytest-rs-<uid>`. Only computes the path;
-/// [`ensure`] creates and checks it.
+static PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// `$XDG_RUNTIME_DIR/pytest-rs` when that is an existing directory this user
+/// owns (the per-user 0700 tmpfs of systemd Linux), else
+/// `<temp dir>/pytest-rs-<uid>`. An inherited XDG_RUNTIME_DIR can belong to
+/// someone else (`su` without `-`, `sudo -E`) or be gone (a tmux server that
+/// outlived the login session), so it is only a preference.
+///
+/// Decided once per process: everything that writes shims or the launcher
+/// gets the directory [`ensure`] checked, even if a test or conftest changes
+/// `os.environ` later. Only computes the path; [`ensure`] creates and checks
+/// it.
 pub fn path() -> PathBuf {
-    path_for(
-        std::env::var_os("XDG_RUNTIME_DIR"),
-        std::env::temp_dir(),
-        current_uid(),
-    )
+    PATH.get_or_init(|| {
+        path_for(
+            std::env::var_os("XDG_RUNTIME_DIR"),
+            std::env::temp_dir(),
+            current_uid(),
+        )
+    })
+    .clone()
 }
 
 /// [`path`], created (mode 0700) if missing and verified to be private.
@@ -29,10 +42,21 @@ pub fn ensure() -> std::io::Result<PathBuf> {
 }
 
 fn path_for(runtime_dir: Option<OsString>, temp_dir: PathBuf, uid: u32) -> PathBuf {
-    match runtime_dir.filter(|dir| !dir.is_empty()) {
-        Some(runtime) => PathBuf::from(runtime).join("pytest-rs"),
+    match runtime_dir
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .filter(|dir| is_own_dir(dir, uid))
+    {
+        Some(runtime) => runtime.join("pytest-rs"),
         None => temp_dir.join(format!("pytest-rs-{uid}")),
     }
+}
+
+/// `dir` exists, is a directory (following a symlink, as the runtime dir may
+/// be reached through one) and belongs to `uid`.
+fn is_own_dir(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
 }
 
 #[allow(unsafe_code)]
@@ -77,10 +101,10 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_private_dir, path_for};
+    use super::{current_uid, ensure_private_dir, path_for};
     use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -93,21 +117,50 @@ mod tests {
     }
 
     #[test]
-    fn prefers_the_runtime_dir_and_falls_back_to_a_uid_named_temp_dir() {
+    fn uses_an_existing_runtime_dir_of_this_user() {
+        let root = scratch("runtime");
+        let uid = current_uid();
+        assert_eq!(
+            path_for(
+                Some(root.clone().into_os_string()),
+                PathBuf::from("/tmp"),
+                uid
+            ),
+            root.join("pytest-rs")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Unset, empty, gone (a tmux server outliving the login session), a
+    /// file, or someone else's (`su` without `-`, `sudo -E`): all fall back
+    /// to the uid-named temp dir.
+    #[test]
+    fn falls_back_to_a_uid_named_temp_dir() {
+        let root = scratch("fallback");
         let tmp = PathBuf::from("/tmp");
+        let uid = current_uid();
+        let fallback = tmp.join(format!("pytest-rs-{uid}"));
+        let file = root.join("file");
+        std::fs::write(&file, "").unwrap();
+        let candidates = [
+            None,
+            Some(OsString::new()),
+            Some(root.join("missing").into_os_string()),
+            Some(file.into_os_string()),
+        ];
+        for runtime in candidates {
+            assert_eq!(
+                path_for(runtime.clone(), tmp.clone(), uid),
+                fallback,
+                "{runtime:?}"
+            );
+        }
+        // The same existing directory, but checked against another uid.
         assert_eq!(
-            path_for(Some(OsString::from("/run/user/1000")), tmp.clone(), 1000),
-            Path::new("/run/user/1000/pytest-rs")
+            path_for(Some(root.clone().into_os_string()), tmp.clone(), uid + 1),
+            tmp.join(format!("pytest-rs-{}", uid + 1))
         );
-        assert_eq!(
-            path_for(None, tmp.clone(), 1000),
-            Path::new("/tmp/pytest-rs-1000")
-        );
-        // An empty XDG_RUNTIME_DIR is unset, not the cwd.
-        assert_eq!(
-            path_for(Some(OsString::new()), tmp, 1001),
-            Path::new("/tmp/pytest-rs-1001")
-        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -149,15 +202,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Another user's directory can only be made with root; on a CI runner
-    /// with passwordless sudo, chown one and check it is refused.
+    /// Another user's directory can only be made with root. CI runners have
+    /// passwordless sudo, so there the test must run; elsewhere it says it
+    /// skipped instead of passing silently.
     #[test]
-    fn refuses_a_dir_owned_by_another_user_when_sudo_is_available() {
+    fn refuses_a_dir_owned_by_another_user_and_ignores_such_a_runtime_dir() {
         let sudo_ok = std::process::Command::new("sudo")
             .args(["-n", "true"])
             .output()
             .is_ok_and(|out| out.status.success());
-        if !sudo_ok || std::env::var_os("CI").is_none() {
+        if !sudo_ok {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "CI must run this test: passwordless sudo is unavailable"
+            );
+            eprintln!("skipped: needs passwordless sudo");
             return;
         }
         let root = scratch("owner");
@@ -172,6 +231,13 @@ mod tests {
         assert!(chowned, "sudo chown failed");
         let err = ensure_private_dir(&dir).unwrap_err();
         assert!(err.to_string().contains("owned by another user"), "{err}");
+        // An XDG_RUNTIME_DIR inherited from another user is not used.
+        let tmp = PathBuf::from("/tmp");
+        let uid = current_uid();
+        assert_eq!(
+            path_for(Some(dir.clone().into_os_string()), tmp.clone(), uid),
+            tmp.join(format!("pytest-rs-{uid}"))
+        );
         let _ = std::process::Command::new("sudo")
             .args(["-n", "rm", "-rf"])
             .arg(&root)
