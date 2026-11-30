@@ -7,7 +7,12 @@ existing pytest test suites (`@pytest.fixture`, `conftest.py`, `pytest.mark.*`, 
 `pyproject.toml`) run unchanged, but the runner — startup, collection, assertion rewriting,
 coverage measurement, fixture orchestration, reporting — is Rust.
 
-Test bodies themselves execute on embedded CPython (via pyo3). This is a hard floor: arbitrary
+Test bodies themselves execute on CPython (via pyo3): the wheel ships the runner as an extension
+module (`pytest_rs._engine`) that the user's own `python` loads (`pytest-rs` is a console script
+for `python -m pytest_rs`), so tests run at that interpreter's speed — on Linux a binary embedding
+a shared libpython ran Python code 10–40% slower than the statically linked `python` uv and most
+distributions ship (#148). `pytest-rs-bin`, which embeds libpython, remains the development
+binary the conformance runner drives by default. This is a hard floor: arbitrary
 Python code with C extensions cannot run on anything else (RustPython is slower than CPython and
 incompatible with C extensions). Throughput beyond single-core CPython comes from
 **multi-process parallel execution** (pytest-xdist equivalent), implemented with a Rust
@@ -47,7 +52,8 @@ crates/
   pytest-rs-cov/         # sys.monitoring native coverage, term/xml/lcov reports
   pytest-rs-split/       # --splits/--group, .test_durations
   pytest-rs-benchmark/   # `benchmark` fixture (#[pyclass]), calibration + stats
-  pytest-rs/             # CLI binary: feature-gated plugin assembly, worker mode
+  pytest-rs/             # run()/exit(): feature-gated plugin assembly; `pytest-rs-bin` (dev binary)
+  pytest-rs-py/          # `pytest_rs._engine` extension module the wheel ships (`python -m pytest_rs`)
 ```
 
 ### Core engine (`pytest-rs-core`)
@@ -294,7 +300,7 @@ upstream and are not listed here.)
 
 | Var | Role |
 |---|---|
-| `PYTEST_RS_EXE` | Path the embedded interpreter reports as `sys.executable` / uses to re-exec workers (the binary embeds libpython, so `sys.executable` would otherwise be wrong). |
+| `PYTEST_RS_EXE` | One executable that starts the runner, for `pytester`'s subprocess runs and `pytest.main()` (`runner_exe.rs`). `pytest-rs-bin` itself; under a python host, a `#!<python>` launcher script in a private per-user directory (`$XDG_RUNTIME_DIR/pytest-rs` or `<tmp>/pytest-rs-<uid>`). Spawned `-n` workers and `--looponfail` reruns start `<python> -m pytest_rs` directly. |
 | `PYTEST_RS_WORKERINPUT` | JSON `workerinput` handed to an `-n` worker (worker id, testrun uid, conftest-populated `configure_node` data). |
 | `PYTEST_RS_HOOK_RELAY` / `PYTEST_RS_LOG_RELAY` | File paths a nested subprocess run writes recorded hook events (JSON) / captured log records (pickle) to, for the parent's `pytester` `HookRecorder` / `caplog` machinery to read back. |
 | `PYTEST_RS_FORWARDED_FILTERS` | Newline-separated warning filters forwarded from controller to child so captured warnings match. |

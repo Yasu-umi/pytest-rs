@@ -15,6 +15,13 @@ as the GitHub release notes (auto-generated notes are the fallback).
   distributions ship, so CPU-bound tests ran that much slower than under
   pytest; they now run at the interpreter's own speed (#148). A shared
   libpython is no longer required (plain pyenv builds work).
+- The wheel no longer contains the `pytest-rs-bin` executable; run
+  `pytest-rs` or `python -m pytest_rs`.
+- `PYTEST_RS_EXE` (the runner pytester's subprocess runs and `pytest.main()`
+  start) points at a small launcher script in a private per-user directory
+  (`$XDG_RUNTIME_DIR/pytest-rs`, else `<tmp>/pytest-rs-<uid>`).
+- Wheels are built for CPython 3.13–3.15 (not free-threaded). Other
+  interpreters install from the sdist, which needs a Rust toolchain.
 
 ## v0.0.17 (2026-11-26)
 

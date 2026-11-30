@@ -10,8 +10,9 @@ publish = false
 
 # The engine as an extension module (`pytest_rs._engine`), so the user's own
 # `python` hosts the run (`python -m pytest_rs`) instead of pytest-rs-bin
-# embedding libpython. Built by maturin from this directory's pyproject.toml,
-# which makes pyo3 skip linking libpython (PYO3_BUILD_EXTENSION_MODULE).
+# embedding libpython. Built by maturin from the repository root's
+# pyproject.toml, which makes pyo3 skip linking libpython
+# (PYO3_BUILD_EXTENSION_MODULE).
 [lib]
 name = "_engine"
 crate-type = ["cdylib"]
