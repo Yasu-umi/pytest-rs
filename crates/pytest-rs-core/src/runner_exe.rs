@@ -33,21 +33,23 @@ pub fn runner_exe() -> std::io::Result<PathBuf> {
     }
 }
 
-/// `<shim root>/host-<hash>/pytest-rs`: `exec <python> -m pytest_rs "$@"`.
-/// Written once per interpreter path; the shim root is already named by
-/// version and content hash, so a stale launcher never outlives a release.
+/// `<shim root>/host-<hash>/pytest-rs`: a script that runs `python -m
+/// pytest_rs` with the given interpreter. Written once per interpreter;
+/// the shim root is already named by version and content hash, so a stale
+/// launcher never outlives a release.
 fn host_launcher(python: &Path) -> std::io::Result<PathBuf> {
     use std::hash::{Hash, Hasher};
+    // Keyed by the script itself (which names the interpreter), so a
+    // launcher written by an older format is never reused.
+    let script = launcher_script(python);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    python.hash(&mut hasher);
+    script.hash(&mut hasher);
     let dir = crate::python::shim_root().join(format!("host-{:016x}", hasher.finish()));
     let path = dir.join("pytest-rs");
     if path.is_file() {
         return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
-    let quoted = python.to_string_lossy().replace('\'', r"'\''");
-    let script = format!("#!/bin/sh\nexec '{quoted}' -m pytest_rs \"$@\"\n");
     // Write under a unique name and rename into place, so a concurrent run
     // never executes a half-written script.
     let tmp = dir.join(format!("pytest-rs.{}.tmp", std::process::id()));
@@ -59,4 +61,41 @@ fn host_launcher(python: &Path) -> std::io::Result<PathBuf> {
     }
     std::fs::rename(&tmp, &path)?;
     Ok(path)
+}
+
+/// The launcher's text. A `#!<python>` script, like a pip console script,
+/// so the runner is the shebang's direct child: going through `/bin/sh`
+/// (bash on macOS) makes pexpect-driven `--pdb` sessions hang after EOF.
+/// An interpreter path a shebang can't hold (whitespace, or longer than
+/// Linux's 255-byte limit leaves room for) falls back to `/bin/sh` the way
+/// pip's launchers do.
+fn launcher_script(python: &Path) -> String {
+    let python = python.to_string_lossy();
+    if python.len() < 200 && !python.contains(char::is_whitespace) {
+        format!("#!{python}\nimport sys\nfrom pytest_rs.__main__ import main\nsys.exit(main())\n")
+    } else {
+        let quoted = python.replace('\'', r"'\''");
+        format!("#!/bin/sh\nexec '{quoted}' -m pytest_rs \"$@\"\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::launcher_script;
+    use std::path::Path;
+
+    #[test]
+    fn launcher_uses_the_interpreter_as_shebang() {
+        let script = launcher_script(Path::new("/venv/bin/python"));
+        assert!(script.starts_with("#!/venv/bin/python\n"), "{script}");
+    }
+
+    #[test]
+    fn launcher_falls_back_to_sh_for_paths_with_spaces() {
+        let script = launcher_script(Path::new("/my venv/bin/python"));
+        assert_eq!(
+            script,
+            "#!/bin/sh\nexec '/my venv/bin/python' -m pytest_rs \"$@\"\n"
+        );
+    }
 }
