@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TIME_RE = re.compile(r"^TIME (\w+) ([0-9.]+)$", re.M)
+# Not anchored: pytest prints the progress dot on the same line under -s.
+TIME_RE = re.compile(r"TIME (\w+) ([0-9.]+)$", re.M)
 
 
 def main() -> None:

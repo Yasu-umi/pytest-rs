@@ -16,10 +16,11 @@ def frames() -> None:
     import pandas as pd
 
     rng = np.random.default_rng(0)
-    left = pd.DataFrame({"k": rng.integers(0, 10_000, 1_000_000), "v": rng.random(1_000_000)})
+    left = pd.DataFrame({"k": rng.integers(0, 10_000, 5_000_000), "v": rng.random(5_000_000)})
     right = pd.DataFrame({"k": np.arange(10_000), "w": rng.random(10_000)})
     merged = left.merge(right, on="k")
     merged.groupby("k").agg({"v": "sum", "w": "mean"})
+    merged.sort_values(["k", "v"]).groupby("k").head(3)
 
 
 def timed(name: str, func: Callable[[], None]) -> None:

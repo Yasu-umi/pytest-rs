@@ -52,7 +52,7 @@ jobs:
             echo "$ ldd _engine.so"; ldd .v/host/lib/python*/site-packages/pytest_rs/_engine*.so || true
             lscpu | grep -E 'Model name' || true
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: bench (best of 5, time inside the process)
         run: |
@@ -66,6 +66,7 @@ jobs:
 
   conformance-host:
     name: conformance via python -m pytest_rs (${{ matrix.group }})
+    if: ${{ !contains(github.event.head_commit.message, '[bench-only]') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
