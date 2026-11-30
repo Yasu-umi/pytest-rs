@@ -1,0 +1,99 @@
+# Temporary (issue #148): compare CPU-bound test speed between python,
+# pytest, the pytest-rs binary (embedded shared libpython) and the engine
+# hosted by python (`python -m pytest_rs`), and check the hosted engine
+# against the conformance expectations. Remove before merging.
+name: bench-148
+
+on:
+  push:
+    branches: [investigate/148-python-host]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.15"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: build venvs (uv / python-build-standalone python)
+        run: |
+          uv python install ${{ matrix.python }}
+          PY=$(uv python find --managed-python ${{ matrix.python }})
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          uv venv -p "$PY" .v/pytest
+          uv pip install -p .v/pytest/bin/python pytest==9.2.0
+          uv venv -p "$PY" .v/bin
+          uv pip install -p .v/bin/bin/python pytest-rs==0.0.17
+          uv venv -p "$PY" .v/host
+          uvx maturin build --release -m crates/pytest-rs-py/Cargo.toml \
+            -i .v/host/bin/python -o dist --compatibility linux
+          uv pip install -p .v/host/bin/python dist/*.whl
+          for v in pytest bin host; do
+            uv pip install -p .v/$v/bin/python pandas || echo "no pandas wheel for $v"
+          done
+
+      - name: linkage
+        run: |
+          {
+            echo "### python ${{ matrix.python }}"
+            echo '```'
+            echo "$ ldd python ($(readlink -f "$PY"))"; ldd "$(readlink -f "$PY")" || true
+            echo "$ ldd pytest-rs-bin"; ldd .v/bin/bin/pytest-rs-bin || true
+            echo "$ ldd _engine.so"; ldd .v/host/lib/python*/site-packages/pytest_rs/_engine*.so || true
+            lscpu | grep -E 'Model name' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: bench (best of 5, time inside the process)
+        run: |
+          W=$PWD
+          python3 bench/issue148/run.py 5 \
+            "python=$W/.v/host/bin/python workload.py" \
+            "pytest=$W/.v/pytest/bin/pytest -s -q -p no:cacheprovider test_workload.py" \
+            "pytest-rs (bin)=$W/.v/bin/bin/pytest-rs -s -q -p no:cacheprovider test_workload.py" \
+            "python -m pytest_rs=$W/.v/host/bin/python -m pytest_rs -s -q -p no:cacheprovider test_workload.py" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  conformance-host:
+    name: conformance via python -m pytest_rs (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: pytest
+            suites: "pytest"
+          - group: plugins
+            suites: "pytest-asyncio,pytest-mock,pytest-cov,pytest-xdist,pytest-split,pytest-benchmark"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: build the hosted engine
+        run: |
+          uv python install 3.15
+          uv venv -p "$(uv python find --managed-python 3.15)" .v/host
+          uvx maturin build --release -m crates/pytest-rs-py/Cargo.toml \
+            -i .v/host/bin/python -o dist --compatibility linux
+          uv pip install -p .v/host/bin/python dist/*.whl
+          printf '#!/bin/sh\nexec %s/.v/host/bin/python -m pytest_rs "$@"\n' "$PWD" > .v/pytest-rs-host
+          chmod +x .v/pytest-rs-host
+
+      - name: run suites
+        env:
+          CI: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          PYTEST_RS_BIN=$PWD/.v/pytest-rs-host .v/host/bin/python conformance/runner.py \
+            --suite "${{ matrix.suites }}" --check --skip-docs
