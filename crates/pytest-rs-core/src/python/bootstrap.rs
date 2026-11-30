@@ -238,10 +238,16 @@ for _stream in (sys.stdout, sys.stderr):
     )?;
 
     // The pytester fixture spawns this binary to run nested sessions.
-    if let Ok(exe) = crate::runner_exe::runner_exe() {
-        py.import("os")?
-            .getattr("environ")?
-            .set_item("PYTEST_RS_EXE", exe.to_string_lossy())?;
+    match crate::runner_exe::runner_exe() {
+        Ok(exe) => {
+            py.import("os")?
+                .getattr("environ")?
+                .set_item("PYTEST_RS_EXE", exe.to_string_lossy())?;
+        }
+        Err(err) => eprintln!(
+            "warning: pytest-rs cannot provide a runner for subprocess runs \
+             (PYTEST_RS_EXE; pytester's runpytest_subprocess, pytest.main): {err}"
+        ),
     }
 
     // Embedded interpreters inherit argv[0] as sys.executable, which would
