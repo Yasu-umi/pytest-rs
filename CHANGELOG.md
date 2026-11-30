@@ -3,6 +3,20 @@
 Notable changes per release. The release workflow uses the matching section
 as the GitHub release notes (auto-generated notes are the fallback).
 
+## Unreleased
+
+### Changed
+
+- **The engine runs inside your `python`.** The wheel ships the engine as an
+  extension module (`pytest_rs._engine`) instead of an executable embedding
+  libpython; `pytest-rs` is now a console script for `python -m pytest_rs`.
+  On Linux a shared libpython runs Python code 10–25% slower than the
+  statically linked `python` that uv (python-build-standalone) and most
+  distributions ship, so CPU-bound tests ran that much slower than under
+  pytest; they now run at the interpreter's own speed (#148). The wheel is
+  abi3 (one per platform for every CPython ≥ 3.13), and a shared libpython
+  is no longer required (plain pyenv builds work).
+
 ## v0.0.17 (2026-11-26)
 
 ### Added
