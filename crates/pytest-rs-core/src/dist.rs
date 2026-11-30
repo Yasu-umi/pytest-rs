@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Lines, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 use crate::Config;
@@ -1410,9 +1410,8 @@ impl WorkerOwner {
     }
 
     fn spawn(&self) -> std::io::Result<WorkerProc> {
-        let exe = std::env::current_exe()?;
         let argv = self.rewrite_argv_for_rsync();
-        let mut command = Command::new(exe);
+        let mut command = crate::runner_exe::runner_command()?;
         command
             .args(&argv)
             .arg("--worker")

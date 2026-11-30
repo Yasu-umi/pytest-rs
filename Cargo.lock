@@ -611,6 +611,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pytest-rs-py"
+version = "0.0.17"
+dependencies = [
+ "pytest-rs",
+ "pytest-rs-core",
+]
+
+[[package]]
 name = "pytest-rs-split"
 version = "0.0.17"
 dependencies = [

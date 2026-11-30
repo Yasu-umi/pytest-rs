@@ -41,6 +41,12 @@ fn main() {
 fn collect(root: &Path, dir: &Path, files: &mut Vec<String>) {
     for entry in std::fs::read_dir(dir).expect("read py dir") {
         let path = entry.expect("dir entry").path();
+        // py/pytest_rs is the wheel's entry package (`python -m pytest_rs`,
+        // holding the _engine extension), not a shim: embedding it would put
+        // a copy without _engine ahead of the installed one on sys.path.
+        if dir == root && path.file_name().is_some_and(|name| name == "pytest_rs") {
+            continue;
+        }
         if path.is_dir() {
             collect(root, &path, files);
         } else if path.extension().is_some_and(|ext| ext == "py") {

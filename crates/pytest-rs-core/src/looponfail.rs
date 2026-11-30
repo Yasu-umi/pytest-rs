@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use crate::config::Config;
@@ -24,7 +24,7 @@ type Snapshot = HashMap<PathBuf, (SystemTime, u64)>;
 /// loops until SIGINT).
 pub fn run(config: &Config, argv: &[String]) -> i32 {
     crate::tw::set_enabled(crate::tw::should_colorize(config.get_value("color")));
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&argv[0]));
+    restore_default_sigint();
     let child_args: Vec<String> = argv[1..]
         .iter()
         .filter(|a| a.as_str() != "-f" && a.as_str() != "--looponfail")
@@ -35,10 +35,10 @@ pub fn run(config: &Config, argv: &[String]) -> i32 {
     let mut snapshot = scan(&watch_root);
     let mut wasfailing = false;
     loop {
-        let status = Command::new(&exe)
-            .args(&child_args)
-            .stdin(Stdio::null())
-            .status();
+        let Ok(mut command) = crate::runner_exe::runner_command() else {
+            return exit_code::INTERNAL_ERROR;
+        };
+        let status = command.args(&child_args).stdin(Stdio::null()).status();
         let failed = matches!(status, Ok(s) if s.code() == Some(exit_code::TESTS_FAILED));
         if !failed && wasfailing {
             // The previously-failing run now passes in full: rerun
@@ -59,6 +59,19 @@ pub fn run(config: &Config, argv: &[String]) -> i32 {
         );
         println!("### Watching:   {}", watch_root.display());
         wait_for_change(&watch_root, &mut snapshot);
+    }
+}
+
+/// Let Ctrl-C end the control loop the way it does under `pytest-rs-bin`
+/// (killed by SIGINT). A `python` host installs Python's SIGINT handler at
+/// startup, which only sets a flag this loop — sleeping and spawning, never
+/// running Python code — would not look at, so Ctrl-C was ignored.
+#[allow(unsafe_code)]
+fn restore_default_sigint() {
+    // SAFETY: signal(2) with SIG_DFL installs no handler code; called on the
+    // main thread before any rerun is spawned.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
     }
 }
 

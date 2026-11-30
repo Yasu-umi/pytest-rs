@@ -18,3 +18,7 @@ CLAUDE.md
 # Local darwin conformance scoreboards (CI only maintains linux; these
 # change on every local run and are not authoritative).
 /conformance/scoreboard/darwin/
+
+# maturin / uv editable builds drop the extension next to its package.
+crates/pytest-rs-core/py/pytest_rs/*.so
+/target-*/

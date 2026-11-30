@@ -8,15 +8,13 @@ repository = { workspace = true }
 license = { workspace = true }
 readme = "../../README.md"
 
-# The engine links libpython; the `pytest-rs` command users invoke is a tiny
-# launcher that resolves the environment's libpython dir and execs the engine.
+# `pytest-rs-bin` embeds libpython: the development binary that
+# conformance/runner.py and bench/ drive by default. The wheel ships the
+# same engine as the `pytest_rs._engine` extension module instead
+# (crates/pytest-rs-py), hosted by the user's `python`.
 [[bin]]
 name = "pytest-rs-bin"
 path = "src/main.rs"
-
-[[bin]]
-name = "pytest-rs"
-path = "src/launcher.rs"
 
 [features]
 default = ["asyncio", "anyio", "mock", "cov", "split", "benchmark", "xdist", "affected"]

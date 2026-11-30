@@ -29,12 +29,24 @@ Tracker = "https://github.com/Yasu-umi/pytest-rs/issues"
 requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
+[project.scripts]
+pytest-rs = "pytest_rs.__main__:main"
+
+# The engine ships as an extension module (`pytest_rs._engine`) that the
+# user's own `python` loads, rather than as an executable embedding
+# libpython: on Linux a shared libpython runs Python code 10-25% slower than
+# the statically linked `python` most distributions ship (#148). The
+# `pytest-rs` command above is a console script for `python -m pytest_rs`.
+# Wheels are per CPython minor, not abi3: the stable ABI made a
+# fixture-heavy run 2-3% slower on Linux (measured for #148).
 [tool.maturin]
-bindings = "bin"
-manifest-path = "crates/pytest-rs/Cargo.toml"
+bindings = "pyo3"
+manifest-path = "crates/pytest-rs-py/Cargo.toml"
 python-source = "crates/pytest-rs-core/py"
-module-name = "pytest"
+module-name = "pytest_rs._engine"
 include = [
+    { path = "crates/pytest-rs-core/py/pytest/**/*.py", format = "wheel" },
+    { path = "crates/pytest-rs-core/py/pytest/py.typed", format = "wheel" },
     { path = "crates/pytest-rs-core/py/_pytest/**/*.py", format = "wheel" },
     { path = "crates/pytest-rs-core/py/_pytest/py.typed", format = "wheel" },
     # Natively-implemented plugin shims: shipped as site-packages modules so

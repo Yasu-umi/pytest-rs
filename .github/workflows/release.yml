@@ -119,14 +119,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: py3.15
+          key: wheel
 
-      - name: build
-        run: cargo build
+      - name: build and install the engine (the wheel, as shipped)
+        run: |
+          python -m pip install --quiet "maturin>=1.16,<2.0"
+          maturin build --release -o dist
+          .github/scripts/install-engine.sh
 
       - name: conformance (expected pins must pass)
         run: |
-          export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'):${LD_LIBRARY_PATH:-}"
           # Gate on the expected/*.toml pins only (--pinned skips the large
           # informational suites like pandas/scikit-learn that have no pin),
           # sharded 4 ways so the gate finishes in a fraction of the time.
@@ -160,50 +162,11 @@ jobs:
       # rust-version (container builds bring their own toolchain).
       - uses: dtolnay/rust-toolchain@stable
 
-      # Both platforms link a python-build-standalone CPython so the
-      # recorded libpython reference has the plain libpython3.X leaf name.
-      # The manylinux images ship no libpython at all, and macOS framework
-      # pythons record ".../Python.framework/Versions/3.X/Python" — a leaf
-      # the launcher's (DY)LD_LIBRARY_PATH lookup can never match.
-      - name: link python (macos host)
-        if: startsWith(matrix.platform.name, 'macos')
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          export PATH="$HOME/.local/bin:$PATH"
-          uv python install ${{ matrix.python-version }}
-          sudo ln -sf "$(uv python find --managed-python ${{ matrix.python-version }})" /usr/local/bin/python-embed
-
       - uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --release -o dist -i /usr/local/bin/python-embed
+          args: --release -o dist -i python${{ matrix.python-version }}
           manylinux: ${{ matrix.platform.manylinux }}
-          before-script-linux: |
-            curl -LsSf https://astral.sh/uv/install.sh | sh
-            export PATH="$HOME/.local/bin:$PATH"
-            uv python install ${{ matrix.python-version }}
-            ln -sf "$(uv python find --managed-python ${{ matrix.python-version }})" /usr/local/bin/python-embed
-
-      - name: assert the engine links a plain libpython leaf name
-        # Regression gate for the v0.0.1 macos wheels: a framework python
-        # records ".../Python.framework/Versions/3.X/Python", whose leaf
-        # ("Python") the launcher's loader-path lookup can never resolve.
-        run: |
-          wheel=$(ls dist/*.whl | head -1)
-          unzip -o -q "$wheel" -d /tmp/wheelcheck
-          bin=$(find /tmp/wheelcheck -name pytest-rs-bin | head -1)
-          if [ "$(uname)" = "Darwin" ]; then
-            ref=$(otool -L "$bin" | grep -i python | awk '{print $1}' | head -1)
-          else
-            # "libpython3.13.so.1.0 => not found" is fine here: only the
-            # referenced (leaf) name matters, resolution is the launcher's job.
-            ref=$(ldd "$bin" 2>/dev/null | grep -i libpython | awk '{print $1}' | head -1)
-          fi
-          echo "libpython reference: ${ref:-<none>}"
-          case "${ref##*/}" in
-            libpython3.*) echo ok ;;
-            *) echo "engine must reference libpython3.X by leaf name"; exit 1 ;;
-          esac
 
       - uses: astral-sh/setup-uv@v10.3.3
 
@@ -227,6 +190,9 @@ jobs:
               assert x > 0
           EOF
           ../smokevenv/bin/pytest-rs test_smoke.py
+          ../smokevenv/bin/python -m pytest_rs test_smoke.py
+          # Spawned workers start `<python> -m pytest_rs` (not the fork path).
+          PYTEST_RS_DIST_SPAWN=1 ../smokevenv/bin/pytest-rs -n 2 test_smoke.py
 
       - name: smoke test (standalone `import pytest`, no engine)
         # Proves the site-packages `pytest` package the wheel now ships

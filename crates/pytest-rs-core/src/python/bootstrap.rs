@@ -14,10 +14,16 @@ use std::path::{Path, PathBuf};
 pub fn activate_virtualenv(py: Python<'_>) -> PyResult<()> {
     // Pass the binary's own path into Python so it can detect the enclosing
     // venv on Linux where native binaries don't get the shebang activation.
-    let exe_path = std::env::current_exe()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // Under a python host the interpreter already set up its own venv, and
+    // current_exe is that interpreter, not a binary inside the venv.
+    let exe_path = if crate::runner_exe::host_python().is_some() {
+        String::new()
+    } else {
+        std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     let locals = pyo3::types::PyDict::new(py);
     locals.set_item("_exe_path", &exe_path)?;
     py.run(
@@ -232,10 +238,16 @@ for _stream in (sys.stdout, sys.stderr):
     )?;
 
     // The pytester fixture spawns this binary to run nested sessions.
-    if let Ok(exe) = std::env::current_exe() {
-        py.import("os")?
-            .getattr("environ")?
-            .set_item("PYTEST_RS_EXE", exe.to_string_lossy())?;
+    match crate::runner_exe::runner_exe() {
+        Ok(exe) => {
+            py.import("os")?
+                .getattr("environ")?
+                .set_item("PYTEST_RS_EXE", exe.to_string_lossy())?;
+        }
+        Err(err) => eprintln!(
+            "warning: pytest-rs cannot provide a runner for subprocess runs \
+             (PYTEST_RS_EXE; pytester's runpytest_subprocess, pytest.main): {err}"
+        ),
     }
 
     // Embedded interpreters inherit argv[0] as sys.executable, which would
