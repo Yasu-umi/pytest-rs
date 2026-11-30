@@ -79,7 +79,8 @@ src/
   session.rs   # Session state (items, collect errors, shouldstop/shouldfail)
   tw.rs        # terminal writer (color, width)
 py/            # embedded `pytest` + `_pytest` Python shim packages (build.rs embeds them at
-               #   compile time; written to a per-run temp dir on sys.path at startup)
+               #   compile time; extracted at startup into the private per-user dir
+               #   (`user_dir.rs`) and put on sys.path)
 ```
 
 (Marker model and the `-k`/`-m` evaluator live partly in the shim — `pytest._marks`,
@@ -92,7 +93,10 @@ Key structural rules:
    fields store GIL-independent `Py<PyAny>` handles, re-bound per GIL session. (The POC's
    `Executer<'a>` lifetime-threading does not scale.)
 2. **The `pytest` module is ours.** Tests do `import pytest`, so the binary embeds a pure-Python
-   shim package written to a per-run temp dir on `sys.path`, backed by a `#[pymodule]` native
+   shim package extracted into the private per-user dir (`user_dir.rs`: `$XDG_RUNTIME_DIR/pytest-rs`
+   when that is an existing directory of this user nobody else can write, else
+   `<tmp>/pytest-rs-<uid>`; mode 0700 and owner checked, in a parent owned by this user or root that
+   others can't write or is sticky; decided once per process) and put on `sys.path`, backed by a `#[pymodule]` native
    module (`append_to_inittab!`). Decorators **record metadata** (attach marker attributes
    exactly like real pytest); the Rust engine introspects after import. Names are never trusted.
 3. **Import-based collection.** AST pre-scan is only a "should we import this file" fast path,
@@ -383,7 +387,7 @@ fail at run time.
 ### Shipped shim packages
 
 `pytest`, `_pytest`, `pytest_mock`, `pytest_asyncio`, `pytest_cov` and `pytest_benchmark`
-are installed into site-packages by the wheel, and written into a per-run temp dir by the
+are installed into site-packages by the wheel, and extracted into the per-user shim dir by the
 engine. Two invariants matter:
 
 - They all live under `crates/pytest-rs-core/py` (maturin's `python-source`). maturin strips
