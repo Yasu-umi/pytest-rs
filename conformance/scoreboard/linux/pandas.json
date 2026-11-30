@@ -4,7 +4,7 @@
   "category": "real-world",
   "excluded_files": 3,
   "deselected": 0,
-  "known_failed": 6,
+  "known_failed": 5,
   "files": [
     {
       "file": "pandas/tests/api/test_api.py",
@@ -7170,13 +7170,13 @@
     {
       "file": "pandas/tests/io/test_compression.py",
       "status": "passed",
-      "exit_code": 1,
-      "passed": 119,
+      "exit_code": 0,
+      "passed": 120,
       "failed": 0,
       "skipped": 19,
       "errors": 0,
       "deselected": 0,
-      "known_failed": 1
+      "known_failed": 0
     },
     {
       "file": "pandas/tests/io/test_feather.py",

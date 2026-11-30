@@ -63,12 +63,12 @@ pytest-rs; they are not counted in the total.
 | werkzeug | 3.1.9 | 955 | 0 | 0 | 1 | 25 | 0 | 981 | 97.5% | 24 | 25 | 0 |
 | fastapi | 0.165.0 | 5221 | 0 | 0 | 6 | 0 | 0 | 5227 | 100.0% | 539 | 550 | 0 |
 | packaging | 26.3 | 62423 | 0 | 0 | 0 | 0 | 0 | 62423 | 100.0% | 17 | 31 | 0 |
-| pandas | v3.1.1 | 188852 | 945 | 304 | 24877 | 0 | 6 | 214984 | 99.4% | 886 | 978 | 3 |
+| pandas | v3.1.1 | 188853 | 945 | 304 | 24877 | 0 | 5 | 214984 | 99.4% | 886 | 978 | 3 |
 | networkx | 3.7 | 9128 | 0 | 0 | 61 | 0 | 0 | 9189 | 100.0% | 261 | 268 | 0 |
 | pydantic | v2.14.4 | 10984 | 0 | 0 | 982 | 0 | 14 | 11980 | 99.9% | 128 | 133 | 0 |
 | scikit-learn-1 | 1.9.1 | 8443 | 0 | 0 | 6630 | 0 | 0 | 15073 | 100.0% | 79 | 87 | 0 |
 | scikit-learn-2 | 1.9.1 | 5091 | 0 | 0 | 1892 | 0 | 0 | 6983 | 100.0% | 52 | 58 | 0 |
-| scikit-learn-3 | 1.9.1 | 9275 | 0 | 0 | 2540 | 0 | 3 | 11818 | 100.0% | 107 | 114 | 0 |
+| scikit-learn-3 | 1.9.1 | 9278 | 0 | 0 | 2540 | 0 | 0 | 11818 | 100.0% | 107 | 114 | 0 |
 
 ### pytest @ 9.2.0
 
@@ -2221,7 +2221,7 @@ pytest-rs; they are not counted in the total.
 | pandas/tests/io/sas/test_sas7bdat.py | failed | 17 | 189 | 73 | 0 | 0 | 0 |
 | pandas/tests/io/sas/test_xport.py | failed | 0 | 10 | 0 | 0 | 0 | 0 |
 | pandas/tests/io/test_common.py | failed | 105 | 14 | 2 | 37 | 0 | 0 |
-| pandas/tests/io/test_compression.py | passed | 119 | 0 | 0 | 19 | 0 | 1 |
+| pandas/tests/io/test_compression.py | passed | 120 | 0 | 0 | 19 | 0 | 0 |
 | pandas/tests/io/test_feather.py | no-tests | 0 | 0 | 0 | 1 | 0 | 0 |
 | pandas/tests/io/test_fsspec.py | passed | 1 | 0 | 0 | 36 | 0 | 0 |
 | pandas/tests/io/test_gcs.py | passed | 1 | 0 | 0 | 18 | 0 | 0 |
@@ -3189,9 +3189,9 @@ pytest-rs; they are not counted in the total.
 | sklearn/decomposition/tests/test_pca.py | passed | 386 | 0 | 0 | 220 | 0 | 0 |
 | sklearn/decomposition/tests/test_sparse_pca.py | passed | 40 | 0 | 0 | 0 | 0 | 0 |
 | sklearn/decomposition/tests/test_truncated_svd.py | passed | 46 | 0 | 0 | 0 | 0 | 0 |
-| sklearn/experimental/tests/test_enable_hist_gradient_boosting.py | passed | 0 | 0 | 0 | 0 | 0 | 1 |
-| sklearn/experimental/tests/test_enable_iterative_imputer.py | passed | 0 | 0 | 0 | 0 | 0 | 1 |
-| sklearn/experimental/tests/test_enable_successive_halving.py | passed | 0 | 0 | 0 | 0 | 0 | 1 |
+| sklearn/experimental/tests/test_enable_hist_gradient_boosting.py | passed | 1 | 0 | 0 | 0 | 0 | 0 |
+| sklearn/experimental/tests/test_enable_iterative_imputer.py | passed | 1 | 0 | 0 | 0 | 0 | 0 |
+| sklearn/experimental/tests/test_enable_successive_halving.py | passed | 1 | 0 | 0 | 0 | 0 | 0 |
 | sklearn/feature_extraction/tests/test_dict_vectorizer.py | passed | 38 | 0 | 0 | 0 | 0 | 0 |
 | sklearn/feature_extraction/tests/test_feature_hasher.py | passed | 13 | 0 | 0 | 0 | 0 | 0 |
 | sklearn/feature_extraction/tests/test_image.py | passed | 9 | 0 | 0 | 17 | 0 | 0 |
