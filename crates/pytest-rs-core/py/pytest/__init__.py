@@ -315,8 +315,8 @@ def main(
 
     from pytest._pytester import _RUNNER_LIBPATH
 
-    # A plain `pip install pytest-rs` puts a `pytest-rs` executable on PATH
-    # (maturin's bin bindings) but never sets PYTEST_RS_EXE -- that env var
+    # A plain `pip install pytest-rs` puts a `pytest-rs` console script on
+    # PATH but never sets PYTEST_RS_EXE -- that env var
     # is only ever set by the engine itself once it's already running
     # (bootstrap.rs). So a standalone process that only imported the
     # site-packages `pytest` package (never ran through the engine) needs
