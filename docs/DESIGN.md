@@ -94,8 +94,9 @@ Key structural rules:
    `Executer<'a>` lifetime-threading does not scale.)
 2. **The `pytest` module is ours.** Tests do `import pytest`, so the binary embeds a pure-Python
    shim package extracted into the private per-user dir (`user_dir.rs`: `$XDG_RUNTIME_DIR/pytest-rs`
-   when that is an existing directory of this user, else `<tmp>/pytest-rs-<uid>`; mode 0700, owner
-   checked; decided once per process) and put on `sys.path`, backed by a `#[pymodule]` native
+   when that is an existing directory of this user nobody else can write, else
+   `<tmp>/pytest-rs-<uid>`; mode 0700 and owner checked, in a parent owned by this user or root that
+   others can't write or is sticky; decided once per process) and put on `sys.path`, backed by a `#[pymodule]` native
    module (`append_to_inittab!`). Decorators **record metadata** (attach marker attributes
    exactly like real pytest); the Rust engine introspects after import. Names are never trusted.
 3. **Import-based collection.** AST pre-scan is only a "should we import this file" fast path,

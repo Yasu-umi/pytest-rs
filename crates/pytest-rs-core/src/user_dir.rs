@@ -53,10 +53,32 @@ fn path_for(runtime_dir: Option<OsString>, temp_dir: PathBuf, uid: u32) -> PathB
 }
 
 /// `dir` exists, is a directory (following a symlink, as the runtime dir may
-/// be reached through one) and belongs to `uid`.
+/// be reached through one), belongs to `uid` and nobody else can write it.
 fn is_own_dir(dir: &Path, uid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
+    std::fs::metadata(dir)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
+}
+
+/// Why `parent` can't safely hold the private directory, if it can't: unless
+/// it belongs to this user or root and other users can't write it (or it is
+/// sticky, like `/tmp`), another user could rename the checked directory
+/// away and put their own in its place after the check.
+fn parent_problem(parent: &Path, uid: u32) -> std::io::Result<Option<&'static str>> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(parent).map_err(|err| {
+        std::io::Error::new(
+            err.kind(),
+            format!("cannot stat {}: {err}", parent.display()),
+        )
+    })?;
+    Ok(if meta.uid() != uid && meta.uid() != 0 {
+        Some("is owned by another user")
+    } else if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
+        Some("is writable by other users and not sticky")
+    } else {
+        None
+    })
 }
 
 #[allow(unsafe_code)]
@@ -67,9 +89,22 @@ fn current_uid() -> u32 {
 
 /// Create `dir` (mode 0700) unless it exists, then refuse it unless it is a
 /// real directory (not a symlink) owned by this user with no group/other
-/// write permission.
+/// write permission, in a parent nobody else can tamper with.
 pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let uid = current_uid();
+    if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty())
+        && let Some(problem) = parent_problem(parent, uid)?
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "{} {problem} (parent of {})",
+                parent.display(),
+                dir.display()
+            ),
+        ));
+    }
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -80,10 +115,12 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
             ));
         }
     }
-    let meta = std::fs::symlink_metadata(dir)?;
+    let meta = std::fs::symlink_metadata(dir).map_err(|err| {
+        std::io::Error::new(err.kind(), format!("cannot stat {}: {err}", dir.display()))
+    })?;
     let problem = if !meta.is_dir() {
         Some("is not a directory")
-    } else if meta.uid() != current_uid() {
+    } else if meta.uid() != uid {
         Some("is owned by another user")
     } else if meta.mode() & 0o022 != 0 {
         Some("is writable by other users")
@@ -101,7 +138,7 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{current_uid, ensure_private_dir, path_for};
+    use super::{current_uid, ensure_private_dir, parent_problem, path_for};
     use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
@@ -155,6 +192,14 @@ mod tests {
                 "{runtime:?}"
             );
         }
+        // This user's, but others can write it.
+        let open = root.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            path_for(Some(open.into_os_string()), tmp.clone(), uid),
+            fallback
+        );
         // The same existing directory, but checked against another uid.
         assert_eq!(
             path_for(Some(root.clone().into_os_string()), tmp.clone(), uid + 1),
@@ -184,6 +229,35 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(err.to_string().contains("writable by other users"), "{err}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A parent others can write lets them swap the checked directory out:
+    /// refused unless sticky (like /tmp).
+    #[test]
+    fn refuses_a_parent_others_can_write_unless_it_is_sticky() {
+        let root = scratch("parent");
+        let open = root.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let err = ensure_private_dir(&open.join("pytest-rs")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("not sticky"), "{err}");
+        assert!(!open.join("pytest-rs").exists(), "created before the check");
+        let sticky = root.join("sticky");
+        std::fs::create_dir(&sticky).unwrap();
+        std::fs::set_permissions(&sticky, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        ensure_private_dir(&sticky.join("pytest-rs")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn errors_name_the_path() {
+        let missing = scratch("missing").join("no").join("such");
+        let err = ensure_private_dir(&missing.join("pytest-rs")).unwrap_err();
+        assert!(
+            err.to_string().contains(&*missing.to_string_lossy()),
+            "{err}"
+        );
     }
 
     #[test]
@@ -231,6 +305,20 @@ mod tests {
         assert!(chowned, "sudo chown failed");
         let err = ensure_private_dir(&dir).unwrap_err();
         assert!(err.to_string().contains("owned by another user"), "{err}");
+        // As a parent, root's is fine; a non-root other user's is not.
+        assert_eq!(parent_problem(&dir, current_uid()).unwrap(), None);
+        let theirs = root.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        let chowned = std::process::Command::new("sudo")
+            .args(["-n", "chown", "65534"])
+            .arg(&theirs)
+            .status()
+            .is_ok_and(|status| status.success());
+        assert!(chowned, "sudo chown 65534 failed");
+        assert_eq!(
+            parent_problem(&theirs, current_uid()).unwrap(),
+            Some("is owned by another user")
+        );
         // An XDG_RUNTIME_DIR inherited from another user is not used.
         let tmp = PathBuf::from("/tmp");
         let uid = current_uid();
