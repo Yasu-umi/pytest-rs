@@ -42,9 +42,12 @@ pub use services::*;
 ///
 /// It lives in the per-user directory (`user_dir`), which `install_shim`
 /// creates and checks before anything is written or imported from here.
+/// Every run holds a shared lock on it, and the first run of a newer build
+/// removes it once no run holds that lock (`shim_lock`).
 pub fn shim_root() -> PathBuf {
     crate::user_dir::path().join(format!(
-        "shims-{}-{:016x}",
+        "{}{}-{:016x}",
+        crate::shim_lock::SHIM_DIR_PREFIX,
         env!("CARGO_PKG_VERSION"),
         SHIM_CONTENT_HASH
     ))

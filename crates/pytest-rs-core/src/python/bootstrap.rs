@@ -78,6 +78,17 @@ pub fn install_shim(py: Python<'_>) -> PyResult<PathBuf> {
         ))
     })?;
     let shim_root = shim_root();
+    // The first run of a new build extracts its shims; that is when the
+    // directory of the build it replaced becomes garbage.
+    let fresh = !shim_root.is_dir();
+    // Held until exit, so a newer build never removes the directory while
+    // this process may still import from it.
+    crate::shim_lock::hold(&shim_root).map_err(|err| {
+        pyo3::exceptions::PyOSError::new_err(format!(
+            "pytest-rs cannot lock its shim directory {}: {err}",
+            shim_root.display()
+        ))
+    })?;
     for (rel, content) in SHIM_FILES {
         let path = shim_root.join(rel);
         // write_shim_file skips a file already present at full length (shim_root
@@ -86,6 +97,9 @@ pub fn install_shim(py: Python<'_>) -> PyResult<PathBuf> {
         // actually writes — keeping a warm run at one stat per file.
         write_shim_file(&path, content)
             .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))?;
+    }
+    if fresh {
+        crate::shim_lock::remove_stale_around(&shim_root);
     }
     sys_path_prepend(py, &shim_root)?;
 
