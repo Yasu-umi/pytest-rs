@@ -317,11 +317,13 @@ impl Config {
                 .action(clap::ArgAction::SetTrue)
                 .hide(true),
         );
-        // --fulltrace: don't cut any tracebacks (accepted; read as the
-        // `fulltrace` option by the config proxy).
+        // --fulltrace/--full-trace: don't cut any tracebacks (read as the
+        // `fulltrace` option by the config proxy). pytest accepts both
+        // spellings, and its KeyboardInterrupt banner names --full-trace.
         cmd = cmd.arg(
             clap::Arg::new("full-trace")
                 .long("fulltrace")
+                .alias("full-trace")
                 .action(clap::ArgAction::SetTrue)
                 .hide(true),
         );
