@@ -61,7 +61,21 @@ fn affected_merge(config: &Config) -> i32 {
 /// (`--help`, usage errors, `--looponfail`, `--affected-merge`) that used to
 /// call `std::process::exit` directly return their code here instead; the
 /// caller ends the process through [`exit`].
+///
+/// A closed stdout (`pytest-rs ... | head`) ends the run with exit status 1
+/// and nothing on stderr, as `pytest` does (see
+/// `pytest_rs_core::stdout_closed`).
 pub fn run(argv: Vec<String>) -> i32 {
+    use pytest_rs_core::stdout_closed;
+    stdout_closed::install_hook();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_session(argv))) {
+        Ok(code) => code,
+        Err(payload) if stdout_closed::is_stop(payload.as_ref()) => stdout_closed::EXIT_CODE,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+fn run_session(argv: Vec<String>) -> i32 {
     // In-process nested runs (pytester inline_run) build a fresh plugin set
     // through this factory; the concrete (feature-gated) set lives here.
     pytest_rs_core::register_plugin_factory(build_plugins);
