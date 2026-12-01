@@ -114,6 +114,11 @@ pub(crate) fn remove_if_unused(dir: &Path, min_idle: Duration, now: SystemTime) 
     // lock existed; creating one here lets this function treat it alike, with
     // the directory's own mtime (its last extraction) as its last use.
     let had_lock = path.exists();
+    if !had_lock && !dir.exists() {
+        // Both gone, e.g. a lock file listed by the same read_dir pass that
+        // removed it with its directory: don't create one again.
+        return false;
+    }
     let Ok(file) = open_lock(&path) else {
         return false;
     };
@@ -266,6 +271,19 @@ mod tests {
         assert!(!remove_if_unused(&old, HOUR, later(HOUR / 2)));
         assert!(remove_if_unused(&old, HOUR, later(2 * HOUR)));
         assert!(!old.exists());
+        assert!(!lock_path(&old).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Removing a directory again (the same read_dir pass also lists its
+    /// lock file) leaves nothing behind.
+    #[test]
+    fn removing_twice_does_not_recreate_the_lock_file() {
+        let root = scratch("twice");
+        let old = shim_dir(&root, "shims-0.0.1-0000000000000001");
+        drop(lock_shared(&old).unwrap());
+        assert!(remove_if_unused(&old, HOUR, later(2 * HOUR)));
+        assert!(!remove_if_unused(&old, HOUR, later(2 * HOUR)));
         assert!(!lock_path(&old).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
