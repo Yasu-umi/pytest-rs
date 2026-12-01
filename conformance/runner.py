@@ -82,6 +82,12 @@ class FileResult:
     stdout: str = ""
     stderr: str = ""
 
+    @property
+    def died(self) -> bool:
+        """The file's run ended (crashed, hung, internal error) before any
+        test ran to an outcome, so it contributes no test counts."""
+        return self.status in ("error", "timeout") and self.passed + self.failed == 0
+
 
 class Suite:
     def __init__(self, name: str, config: dict):
@@ -567,9 +573,7 @@ def suite_summary(results: list[FileResult], excluded: int) -> str:
     if known_failed:
         notes.append(f"{known_failed} known-failed")
     # Files that died before running any test contribute no test counts.
-    dead = [
-        r.file for r in results if r.status in ("error", "timeout") and r.passed + r.failed == 0
-    ]
+    dead = [r.file for r in results if r.died]
     if dead:
         notes.append(f"{len(dead)} file{'s' if len(dead) != 1 else ''} died: {', '.join(dead)}")
     if excluded:
@@ -876,6 +880,17 @@ def check_suite(suite: Suite, results: list[FileResult]) -> list[str]:
             if failing:
                 line += "\n      " + "\n      ".join(failing[:20])
             violations.append(line)
+    # A file that died is a regression even where nothing is pinned: only
+    # the files listed in expected/<suite>.toml are gated above, so a
+    # partially passing file (or a suite with no pins yet) losing every test
+    # to a hang or crash would otherwise go unnoticed. A file expected to die
+    # is pinned with that status instead.
+    violations.extend(
+        f"{suite.name}: {result.file}: died ({result.status}, exit {result.exit_code}) "
+        "before running any test"
+        for result in results
+        if result.died and result.file not in expected
+    )
     return violations
 
 
