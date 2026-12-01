@@ -49,6 +49,9 @@ pub fn runner_exe() -> std::io::Result<PathBuf> {
     }
 }
 
+/// Prefix of a launcher's name in the per-user directory.
+const LAUNCHER_PREFIX: &str = "pytest-rs-";
+
 /// `<dir>/pytest-rs-<hash>`: the launcher for `python`, keyed by the
 /// script's text (which names the interpreter), so a launcher written in an
 /// older format is never reused.
@@ -57,7 +60,7 @@ fn host_launcher(dir: &Path, python: &Path) -> std::io::Result<PathBuf> {
     let script = launcher_script(python);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     script.hash(&mut hasher);
-    let path = dir.join(format!("pytest-rs-{:016x}", hasher.finish()));
+    let path = dir.join(format!("{LAUNCHER_PREFIX}{:016x}", hasher.finish()));
     if path.is_file() {
         return Ok(path);
     }
@@ -85,7 +88,7 @@ const MAX_SHEBANG: usize = if cfg!(target_os = "macos") { 512 } else { 127 };
 /// which multiprocessing / anyio worker processes re-import. An interpreter
 /// path a shebang can't hold (whitespace, or too long) falls back to
 /// `/bin/sh` the way pip's launchers do.
-fn launcher_script(python: &Path) -> String {
+pub(crate) fn launcher_script(python: &Path) -> String {
     let python = python.to_string_lossy();
     let shebang = format!("#!{python}\n");
     if shebang.len() <= MAX_SHEBANG && !python.contains(char::is_whitespace) {
@@ -98,9 +101,30 @@ fn launcher_script(python: &Path) -> String {
     }
 }
 
+/// Whether `name` is a launcher's file name (`pytest-rs-<16 hex digits>`).
+pub(crate) fn is_launcher_name(name: &str) -> bool {
+    name.strip_prefix(LAUNCHER_PREFIX)
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The interpreter a launcher written by [`launcher_script`] starts, read
+/// back from its text; `None` for anything else.
+pub(crate) fn launcher_interpreter(script: &str) -> Option<PathBuf> {
+    let mut lines = script.lines();
+    let python = lines.next()?.strip_prefix("#!")?;
+    if python != "/bin/sh" {
+        return Some(PathBuf::from(python));
+    }
+    let quoted = lines
+        .next()?
+        .strip_prefix("exec '")?
+        .strip_suffix("' -m pytest_rs \"$@\"")?;
+    Some(PathBuf::from(quoted.replace(r"'\''", "'")))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{host_launcher, launcher_script};
+    use super::{host_launcher, is_launcher_name, launcher_interpreter, launcher_script};
     use crate::user_dir::ensure_private_dir;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
@@ -131,6 +155,31 @@ mod tests {
         );
         let long = format!("/{}/bin/python", "d".repeat(600));
         assert!(launcher_script(Path::new(&long)).starts_with("#!/bin/sh\n"));
+    }
+
+    /// The interpreter is read back from both launcher forms.
+    #[test]
+    fn launcher_interpreter_round_trips() {
+        let long = format!("/{}/bin/python", "d".repeat(600));
+        [
+            "/venv/bin/python",
+            "/my venv/bin/python",
+            "/it's/python",
+            &long,
+        ]
+        .into_iter()
+        .for_each(|python| {
+            assert_eq!(
+                launcher_interpreter(&launcher_script(Path::new(python))),
+                Some(PathBuf::from(python)),
+                "{python}"
+            );
+        });
+        assert_eq!(launcher_interpreter("#!/bin/sh\necho hi\n"), None);
+        assert_eq!(launcher_interpreter("not a script"), None);
+        assert!(is_launcher_name("pytest-rs-0123456789abcdef"));
+        assert!(!is_launcher_name("pytest-rs-0123"));
+        assert!(!is_launcher_name("shims-0.0.18-0123456789abcdef"));
     }
 
     /// The /bin/sh fallback really runs `<python> -m pytest_rs ARGS`.

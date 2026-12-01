@@ -78,6 +78,26 @@ pub fn install_shim(py: Python<'_>) -> PyResult<PathBuf> {
         ))
     })?;
     let shim_root = shim_root();
+    // Only the first run of a build (the one that extracts its shims) looks
+    // for other builds' directories to remove; one used within the last
+    // hour, such as the build just replaced, is kept until a later build's
+    // first run (`shim_lock`).
+    let fresh = !shim_root.is_dir();
+    // Held until exit, so a newer build never removes the directory while
+    // this process may still import from it. Where flock is unavailable (a
+    // temp dir on NFS: ENOLCK, some FUSE filesystems) the run goes on
+    // without it and leaves the cleanup out, since it can neither protect
+    // its own directory nor tell which others are in use.
+    let locked = match crate::shim_lock::hold(&shim_root) {
+        Ok(()) => true,
+        Err(err) => {
+            eprintln!(
+                "pytest-rs: warning: cannot lock {} ({err}); not removing other builds' shims",
+                shim_root.display()
+            );
+            false
+        }
+    };
     for (rel, content) in SHIM_FILES {
         let path = shim_root.join(rel);
         // write_shim_file skips a file already present at full length (shim_root
@@ -86,6 +106,9 @@ pub fn install_shim(py: Python<'_>) -> PyResult<PathBuf> {
         // actually writes — keeping a warm run at one stat per file.
         write_shim_file(&path, content)
             .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))?;
+    }
+    if fresh && locked {
+        crate::shim_lock::remove_stale_around(&shim_root);
     }
     sys_path_prepend(py, &shim_root)?;
 
