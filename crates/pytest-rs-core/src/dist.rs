@@ -93,12 +93,21 @@ enum Event {
 /// budget aborts whatever was not yet dispatched; crashes that land after the
 /// abort are silent (their tests count as undispatched, not failed — xdist's
 /// shutdown semantics).
+/// A worker slot's live process, as the controller signals it.
+#[derive(Clone, Copy, Default)]
+struct SlotProcess {
+    pid: Option<libc::pid_t>,
+    /// Sent `Shutdown`: the worker is ending its session normally (session
+    /// fixture teardown), which a SIGINT would cut short.
+    shutting_down: bool,
+}
+
 struct WorkQueue {
     num_workers: usize,
     state: Mutex<QueueState>,
     /// Each slot's current worker process, for interrupting the workers
     /// when only the controller got SIGINT (see `interrupt_workers`).
-    pids: Mutex<Vec<Option<u32>>>,
+    procs: Mutex<Vec<SlotProcess>>,
     /// Notified when batches become available (push_batches), or when the
     /// queue is stopped/aborted — so next_blocking() can unblock.
     ready: Condvar,
@@ -139,6 +148,9 @@ struct QueueState {
     aborted: bool,
     /// True once -x/--maxfail fires: workers must not start new batches.
     soft_stopped: bool,
+    /// True once the controller killed the workers (a second SIGINT): their
+    /// deaths are not crashes, their tests did not run.
+    killed: bool,
     /// Remaining worker-restart budget (no flag = effectively unlimited).
     restarts: isize,
     /// True once push_batches(), stop(), or crash()-abort has been called.
@@ -153,6 +165,9 @@ enum CrashAction {
     Abort,
     /// The run was already aborted: stop without reporting.
     Silent,
+    /// The controller killed it (a second SIGINT): no narration, no
+    /// replacement, and its running test counts as not run.
+    Killed,
 }
 
 impl WorkQueue {
@@ -167,55 +182,90 @@ impl WorkQueue {
                 started: vec![false; num_workers],
                 aborted: false,
                 soft_stopped: false,
+                killed: false,
                 restarts,
                 batches_ready: false,
             }),
-            pids: Mutex::new(vec![None; num_workers]),
+            procs: Mutex::new(vec![SlotProcess::default(); num_workers]),
             ready: Condvar::new(),
         }
     }
 
+    /// Update slot `worker_idx`'s process record.
+    fn update_proc(&self, worker_idx: usize, update: impl FnOnce(&mut SlotProcess)) {
+        if let Some(slot) = self
+            .procs
+            .lock()
+            .expect("worker procs lock poisoned")
+            .get_mut(worker_idx)
+        {
+            update(slot);
+        }
+    }
+
     /// Record the process now serving worker slot `worker_idx`.
-    fn set_pid(&self, worker_idx: usize, pid: u32) {
-        if let Some(slot) = self
-            .pids
-            .lock()
-            .expect("worker pids lock poisoned")
-            .get_mut(worker_idx)
-        {
-            *slot = Some(pid);
-        }
+    fn set_pid(&self, worker_idx: usize, pid: Option<libc::pid_t>) {
+        self.update_proc(worker_idx, |slot| {
+            *slot = SlotProcess {
+                pid,
+                shutting_down: false,
+            }
+        });
     }
 
-    /// Forget slot `worker_idx`'s process once its owner is done with it,
-    /// so its (possibly reused) pid is never signalled.
+    /// Forget slot `worker_idx`'s process before it is reaped, so its
+    /// (possibly reused) pid is never signalled.
     fn clear_pid(&self, worker_idx: usize) {
-        if let Some(slot) = self
-            .pids
-            .lock()
-            .expect("worker pids lock poisoned")
-            .get_mut(worker_idx)
-        {
-            *slot = None;
-        }
+        self.update_proc(worker_idx, |slot| slot.pid = None);
     }
 
-    /// Send `signal` to the worker processes, except those of the slots in
-    /// `skip`. A SIGINT makes a worker end its session the way a Ctrl-C to
-    /// the whole process group does (it reports `Interrupted` and says bye).
+    /// Slot `worker_idx`'s worker was sent `Shutdown`.
+    fn mark_shutting_down(&self, worker_idx: usize) {
+        self.update_proc(worker_idx, |slot| slot.shutting_down = true);
+    }
+
     #[allow(unsafe_code)]
-    fn interrupt_workers(&self, signal: libc::c_int, skip: &HashSet<usize>) {
-        let pids = self.pids.lock().expect("worker pids lock poisoned").clone();
-        pids.into_iter()
+    fn signal(pid: libc::pid_t, signal: libc::c_int) {
+        // SAFETY: kill(2) on a child process this controller started (never
+        // 0 or negative, which would signal a process group).
+        unsafe { libc::kill(pid, signal) };
+    }
+
+    /// SIGINT the workers still running tests, except those of the slots in
+    /// `skip`: each ends its session the way a Ctrl-C to the whole process
+    /// group makes it (it reports `Interrupted` and says bye). A worker
+    /// already sent `Shutdown` is left to finish its teardown.
+    fn interrupt_workers(&self, skip: &HashSet<usize>) {
+        let procs = self
+            .procs
+            .lock()
+            .expect("worker procs lock poisoned")
+            .clone();
+        procs
+            .into_iter()
             .enumerate()
-            .filter(|(index, _)| !skip.contains(index))
-            .filter_map(|(_, pid)| pid)
-            .for_each(|pid| {
-                if let Ok(pid) = libc::pid_t::try_from(pid) {
-                    // SAFETY: kill(2) on a child process this controller started.
-                    unsafe { libc::kill(pid, signal) };
-                }
-            });
+            .filter(|(index, slot)| !skip.contains(index) && !slot.shutting_down)
+            .filter_map(|(_, slot)| slot.pid)
+            .for_each(|pid| Self::signal(pid, libc::SIGINT));
+    }
+
+    /// SIGKILL every worker (a second SIGINT to the controller). Their
+    /// deaths are then no crashes: no replacement, and the tests they were
+    /// running count as not run (`crash` returns `CrashAction::Killed`).
+    fn kill_workers(&self) {
+        {
+            let mut state = self.state.lock().expect("work queue lock poisoned");
+            state.killed = true;
+        }
+        let procs = self
+            .procs
+            .lock()
+            .expect("worker procs lock poisoned")
+            .clone();
+        procs
+            .into_iter()
+            .filter_map(|slot| slot.pid)
+            .for_each(|pid| Self::signal(pid, libc::SIGKILL));
     }
 
     /// Called by the merge loop once all workers have reported Collection:
@@ -321,6 +371,9 @@ impl WorkQueue {
     /// unfinished remainder onto this worker's slot, or exhaust the budget.
     fn crash(&self, worker_idx: usize, remaining: Vec<String>) -> CrashAction {
         let mut state = self.state.lock().expect("work queue lock poisoned");
+        if state.killed {
+            return CrashAction::Killed;
+        }
         if state.aborted {
             return CrashAction::Silent;
         }
@@ -676,7 +729,7 @@ impl Engine {
     ) {
         queue.stop();
         if interrupts > 1 {
-            queue.interrupt_workers(libc::SIGKILL, &HashSet::new());
+            queue.kill_workers();
             return;
         }
         if err.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py) {
@@ -774,7 +827,7 @@ impl Engine {
             }
             if interrupt_workers_at.is_some_and(|at| std::time::Instant::now() >= at) {
                 interrupt_workers_at = None;
-                queue.interrupt_workers(libc::SIGINT, &interrupted_workers);
+                queue.interrupt_workers(&interrupted_workers);
             }
             let event = match event {
                 Ok(event) => event,
@@ -1455,12 +1508,15 @@ enum WorkerHandle {
 }
 
 impl WorkerHandle {
-    fn pid(&self) -> u32 {
-        match self {
-            WorkerHandle::Spawned(child) => child.id(),
+    /// The worker's pid, never 0 or negative (kill(2) would read those as
+    /// a process group).
+    fn pid(&self) -> Option<libc::pid_t> {
+        let pid = match self {
+            WorkerHandle::Spawned(child) => libc::pid_t::try_from(child.id()).ok()?,
             #[cfg(unix)]
-            WorkerHandle::Forked(pid) => u32::try_from(*pid).unwrap_or_default(),
-        }
+            WorkerHandle::Forked(pid) => *pid,
+        };
+        (pid > 0).then_some(pid)
     }
 
     /// Reap the worker, reporting how it died. A crashed worker writes nothing
@@ -1575,7 +1631,12 @@ impl WorkerOwner {
             command.current_dir(dir);
         }
         let mut child = command.spawn()?;
-        self.queue.set_pid(self.index, child.id());
+        self.queue.set_pid(
+            self.index,
+            libc::pid_t::try_from(child.id())
+                .ok()
+                .filter(|pid| *pid > 0),
+        );
         let stdin: Box<dyn Write + Send> =
             Box::new(child.stdin.take().expect("worker stdin is piped"));
         let stdout: Box<dyn Read + Send> =
@@ -1631,6 +1692,7 @@ impl WorkerOwner {
         mut remaining: Vec<String>,
         replace: bool,
     ) -> Option<WorkerProc> {
+        self.queue.clear_pid(self.index);
         let status = proc.handle.wait();
         let running = if remaining.is_empty() {
             None
@@ -1638,6 +1700,9 @@ impl WorkerOwner {
             Some(remaining.remove(0))
         };
         let action = self.queue.crash(self.index, remaining);
+        if matches!(action, CrashAction::Killed) {
+            return None;
+        }
         // Upstream's pytest_testnodedown narration for a crashed node, plus how
         // the process actually died — upstream cannot know, we can.
         let died = match &status {
@@ -1702,8 +1767,9 @@ impl WorkerOwner {
                 None
             }
             // The run was already aborted by another slot's crash: this
-            // worker's tests count as undispatched, not failed.
-            CrashAction::Silent => None,
+            // worker's tests count as undispatched, not failed; likewise
+            // for a worker the controller killed (returned above already).
+            CrashAction::Silent | CrashAction::Killed => None,
         }
     }
 
@@ -1794,6 +1860,7 @@ impl WorkerOwner {
                         errors: vec![],
                         skips: vec![],
                     });
+                    self.queue.clear_pid(self.index);
                     let _ = proc.handle.wait();
                     return;
                 }
@@ -1806,6 +1873,7 @@ impl WorkerOwner {
                         errors: vec![],
                         skips: vec![],
                     });
+                    self.queue.clear_pid(self.index);
                     let _ = proc.handle.wait();
                     return;
                 }
@@ -1850,6 +1918,7 @@ impl WorkerOwner {
 
         'work: loop {
             let Some(batch) = self.queue.next_blocking(self.index) else {
+                self.queue.mark_shutting_down(self.index);
                 let msg = serde_json::to_string(&ParentMsg::Shutdown).expect("shutdown serializes");
                 let _ = writeln!(proc.stdin, "{msg}");
                 let _ = proc.stdin.flush();
@@ -1972,6 +2041,7 @@ impl WorkerOwner {
             }
         }
         if graceful_shutdown {
+            self.queue.clear_pid(self.index);
             let _ = proc.handle.wait();
         } else {
             // Worker died after the collection phase but before Bye. Its work
