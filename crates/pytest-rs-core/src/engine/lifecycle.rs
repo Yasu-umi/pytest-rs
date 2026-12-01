@@ -181,6 +181,7 @@ impl Engine {
             self.config.verbose,
             self.config.verbosity_for("verbosity_assertions"),
         );
+        python::set_assertion_config(py, &self.config);
         python::set_assertion_rewrite(py, self.config.get_value("assert"));
         python::set_assertion_truncation(
             py,

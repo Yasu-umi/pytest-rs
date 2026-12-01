@@ -201,6 +201,20 @@ class _RewriteConfig:
         return None
 
     def get_verbosity(self, verbosity_type=None):
+        # The run's config (set by the engine, like upstream's assertion
+        # plugin does per test) is read live, so a test that changes
+        # config.option.verbose changes how its failed comparisons explain.
+        try:
+            from _pytest.assertion import util
+
+            config = util._config
+        except Exception:
+            config = None
+        if config is not None:
+            try:
+                return config.get_verbosity(verbosity_type)
+            except Exception:
+                pass
         if verbosity_type == "assertions" and _assertion_verbosity is not None:
             return _assertion_verbosity
         return _verbosity
@@ -271,7 +285,7 @@ def _explain_compare(op, left, right):
     try:
         from _pytest._io.saferepr import saferepr, saferepr_unlimited
 
-        av = _assertion_verbosity if _assertion_verbosity is not None else _verbosity
+        av = _RewriteConfig().get_verbosity("assertions")
         _repr = saferepr_unlimited if av >= 2 else saferepr
         fallback = f"{_repr(left)} {op} {_repr(right)}"
     except Exception:
