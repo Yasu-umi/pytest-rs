@@ -32,7 +32,12 @@ pub fn is_import_error(py: Python<'_>, err: &PyErr) -> bool {
 }
 
 /// Format a PyErr as a native-style traceback string.
+///
+/// The INTERNAL ERROR reports of a hook's or plugin's exception go through
+/// here, so this is also where a `BrokenPipeError` from writing to a closed
+/// stdout stops the run instead of being reported (`stdout_closed`).
 pub fn format_exception(py: Python<'_>, err: &PyErr) -> String {
+    crate::stdout_closed::check(py, err);
     let result: PyResult<String> = (|| {
         let traceback = py.import("traceback")?;
         let formatted = traceback.call_method1("format_exception", (err.value(py),))?;
