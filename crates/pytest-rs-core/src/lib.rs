@@ -18,6 +18,7 @@ pub mod request;
 pub mod runner;
 pub mod runner_exe;
 pub mod session;
+pub mod stdout_closed;
 pub mod tw;
 pub mod user_dir;
 #[cfg(feature = "xdist")]
