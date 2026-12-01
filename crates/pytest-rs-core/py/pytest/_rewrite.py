@@ -396,7 +396,7 @@ def _saferepr_or_repr(obj):
             return obj.__name__
         except Exception:
             pass
-    av = _assertion_verbosity if _assertion_verbosity is not None else _verbosity
+    av = _RewriteConfig().get_verbosity("assertions")
     try:
         from _pytest._io.saferepr import DEFAULT_REPR_MAX_SIZE, saferepr, saferepr_unlimited
 

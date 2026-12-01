@@ -31,6 +31,11 @@ TESTS = textwrap.dedent(
             assert left == right
         return str(excinfo.value)
 
+    def where_failure(items):
+        with pytest.raises(AssertionError) as excinfo:
+            assert len(items) == 3
+        return str(excinfo.value)
+
     LEFT = list(range(100))
     RIGHT = list(range(1, 101))
 
@@ -39,6 +44,16 @@ TESTS = textwrap.dedent(
         pytestconfig.option.verbose = 2
         try:
             assert "Full diff:" in failure(LEFT, RIGHT)
+        finally:
+            pytestconfig.option.verbose = 0
+
+    def test_raised_verbosity_gives_full_where_reprs(pytestconfig):
+        # No explanation for ints: the "+  where 100 = len([...])" line shows
+        # the list, cut short unless the verbosity is raised.
+        assert "99]" not in where_failure(LEFT)
+        pytestconfig.option.verbose = 2
+        try:
+            assert "99]" in where_failure(LEFT)
         finally:
             pytestconfig.option.verbose = 0
 
@@ -69,7 +84,7 @@ class TestAssertRuntimeVerbosity(unittest.TestCase):
                 env={k: v for k, v in os.environ.items() if k not in ("CI", "BUILD_NUMBER")},
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("2 passed", result.stdout)
+        self.assertIn("3 passed", result.stdout)
 
 
 if __name__ == "__main__":
