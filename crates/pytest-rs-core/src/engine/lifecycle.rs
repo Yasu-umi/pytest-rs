@@ -105,6 +105,16 @@ impl Engine {
         }
         crate::tw::set_enabled(crate::tw::should_colorize(color_option));
         python::set_tb_color(py, crate::tw::enabled());
+        let code_highlight = self.config.get_value("code-highlight");
+        if let Some(choice) = code_highlight
+            && !matches!(choice, "yes" | "no")
+        {
+            eprintln!(
+                "error: argument --code-highlight: invalid choice: '{choice}' (choose from 'yes', 'no')"
+            );
+            return exit_code::USAGE_ERROR;
+        }
+        python::set_code_highlight(py, code_highlight != Some("no"));
         // -l / --showlocals, unless a later --no-showlocals overrides it.
         python::set_showlocals(
             py,

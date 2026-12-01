@@ -853,6 +853,14 @@ pub fn set_tb_color(py: Python<'_>, on: bool) {
         .and_then(|m| m.call_method1("set_color", (on,)));
 }
 
+/// --code-highlight: whether colored output also highlights source with
+/// pygments (tracebacks, assertion diffs), like pytest's TerminalWriter.
+pub fn set_code_highlight(py: Python<'_>, on: bool) {
+    let _ = py
+        .import("pytest._tb")
+        .and_then(|m| m.call_method1("set_code_highlight", (on,)));
+}
+
 /// -l / --showlocals: render frame locals in tracebacks.
 pub fn set_showlocals(py: Python<'_>, on: bool) {
     let _ = py

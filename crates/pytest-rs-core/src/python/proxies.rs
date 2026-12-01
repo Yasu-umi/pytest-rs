@@ -201,6 +201,18 @@ fn build_py_config(
     )?;
     option_ns.setattr("color", config.get_value("color").unwrap_or("auto"))?;
     option_ns.setattr("collectonly", config.collect_only)?;
+    option_ns.setattr("keepduplicates", config.get_flag("keep-duplicates"))?;
+    // Upstream's pytest_cmdline_main: --setup-plan implies --setup-only,
+    // which implies --setup-show.
+    let setupplan = config.get_flag("setup-plan");
+    let setuponly = setupplan || config.get_flag("setup-only");
+    option_ns.setattr("setupplan", setupplan)?;
+    option_ns.setattr("setuponly", setuponly)?;
+    option_ns.setattr("setupshow", setuponly || config.get_flag("setup-show"))?;
+    option_ns.setattr(
+        "code_highlight",
+        config.get_value("code-highlight").unwrap_or("yes"),
+    )?;
     // --fixtures / --funcargs both set config.option.showfixtures (upstream dest).
     option_ns.setattr("showfixtures", config.get_flag("fixtures"))?;
     if let Some(chars) = config.get_value("report-chars") {

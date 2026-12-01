@@ -96,6 +96,15 @@ def set_color(on):
     _color = on
 
 
+# --code-highlight=no: colored output without pygments source highlighting.
+_code_highlight = True
+
+
+def set_code_highlight(on):
+    global _code_highlight
+    _code_highlight = on
+
+
 # Set by the engine for -l / --showlocals: render each frame's locals.
 _showlocals = False
 
@@ -215,8 +224,9 @@ def validate_theme():
 
 def _highlight(source):
     """pytest's TerminalWriter._highlight: pygments terminal colors with a
-    leading reset, plain passthrough when color is off or pygments fails."""
-    if not _color:
+    leading reset, plain passthrough when color or --code-highlight is off,
+    or pygments fails."""
+    if not _color or not _code_highlight:
         return source
     try:
         from pygments import highlight as pygments_highlight

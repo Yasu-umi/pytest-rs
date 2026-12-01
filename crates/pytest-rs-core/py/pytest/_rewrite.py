@@ -230,10 +230,12 @@ class _RewriteConfig:
 
     @property
     def code_highlight(self):
-        return self.hasmarkup
+        from pytest import _tb
+
+        return self.hasmarkup and _tb._code_highlight
 
     def _highlight(self, source, lexer="python"):
-        if not source or not self.hasmarkup:
+        if not source or not self.code_highlight:
             return source
         try:
             from pygments import highlight as pygments_highlight
