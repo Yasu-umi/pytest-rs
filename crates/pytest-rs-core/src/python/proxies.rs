@@ -70,22 +70,33 @@ thread_local! {
 }
 
 /// Build a config proxy for a nested run and push it as the active one. The
-/// returned guard pops it when the nested run ends.
+/// returned guard pops it when the nested run ends, and puts back the
+/// assertion explainer's config (`set_assertion_config`), which the nested
+/// run points at its own proxy.
 pub(crate) fn push_nested_config_proxy(
     py: Python<'_>,
     config: &crate::config::Config,
 ) -> PyResult<NestedConfigGuard> {
     let proxy = build_py_config(py, config, false)?;
     NESTED_CONFIG_PROXY.with(|stack| stack.borrow_mut().push(proxy));
-    Ok(NestedConfigGuard)
+    Ok(NestedConfigGuard {
+        assertion_config: super::assertion_config(py),
+    })
 }
 
-pub(crate) struct NestedConfigGuard;
+pub(crate) struct NestedConfigGuard {
+    /// `_pytest.assertion.util._config` when the nested run started.
+    assertion_config: Option<Py<PyAny>>,
+}
 
 impl Drop for NestedConfigGuard {
     fn drop(&mut self) {
         NESTED_CONFIG_PROXY.with(|stack| {
             stack.borrow_mut().pop();
+        });
+        Python::attach(|py| {
+            let previous = self.assertion_config.take().unwrap_or_else(|| py.None());
+            super::put_assertion_config(py, previous.bind(py));
         });
     }
 }

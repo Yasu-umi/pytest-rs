@@ -981,6 +981,36 @@ pub fn set_assertion_verbosity(py: Python<'_>, global_level: u8, assertion_level
         .and_then(|m| m.call_method1("set_verbosity", (global_level, assertion_level)));
 }
 
+/// Point the assert-rewrite explainer at the run's config proxy, as
+/// upstream's assertion plugin sets `_pytest.assertion.util._config` (to
+/// each item's config, for the duration of its test): truncation and the
+/// verbosity of comparison explanations are then read from the config when
+/// a comparison fails, so a test changing `config.option.verbose` takes
+/// effect. Set once per run rather than per test, which would cost every
+/// test; a nested in-process run sets its own and puts the outer one back
+/// when it ends (`push_nested_config_proxy`).
+pub fn set_assertion_config(py: Python<'_>, config: &crate::config::Config) {
+    if let Ok(proxy) = super::make_py_config(py, config) {
+        put_assertion_config(py, proxy.bind(py));
+    }
+}
+
+/// `_pytest.assertion.util._config`, if set.
+pub fn assertion_config(py: Python<'_>) -> Option<Py<PyAny>> {
+    py.import("_pytest.assertion.util")
+        .and_then(|util| util.getattr("_config"))
+        .ok()
+        .filter(|config| !config.is_none())
+        .map(Bound::unbind)
+}
+
+/// Set `_pytest.assertion.util._config` (None clears it).
+pub fn put_assertion_config(py: Python<'_>, config: &Bound<'_, PyAny>) {
+    let _ = py
+        .import("_pytest.assertion.util")
+        .and_then(|util| util.setattr("_config", config));
+}
+
 /// --assert=plain disables assertion rewriting entirely (failed asserts
 /// surface as a bare AssertionError, like pytest). Any other value (or the
 /// default "rewrite") keeps the rewriter installed.

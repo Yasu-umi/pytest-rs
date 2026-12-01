@@ -19,7 +19,7 @@ import warnings
 # tag, so it can never be confused with CPython's own (non-rewritten) bytecode
 # for the same file. Bump _CACHE_VERSION whenever _AssertRewriter's output
 # changes, to invalidate any stale rewritten pyc left on disk.
-_CACHE_VERSION = 8
+_CACHE_VERSION = 9
 _PYC_TAIL = f".{sys.implementation.cache_tag}-pytestrs{_CACHE_VERSION}.pyc"
 
 _OPS = {
@@ -201,6 +201,20 @@ class _RewriteConfig:
         return None
 
     def get_verbosity(self, verbosity_type=None):
+        # The run's config (set by the engine, like upstream's assertion
+        # plugin does per test) is read live, so a test that changes
+        # config.option.verbose changes how its failed comparisons explain.
+        try:
+            from _pytest.assertion import util
+
+            config = util._config
+        except Exception:
+            config = None
+        if config is not None:
+            try:
+                return config.get_verbosity(verbosity_type)
+            except Exception:
+                pass
         if verbosity_type == "assertions" and _assertion_verbosity is not None:
             return _assertion_verbosity
         return _verbosity
@@ -251,10 +265,27 @@ def _format_assert(op, left, right):
     pytest's assertrepr_compare explanation (saferepr'd summary + op-specific
     diff lines), truncated like pytest's callbinrepr unless -vv/CI/ini opt
     out."""
+    return _explain_compare(op, left, right)[0]
+
+
+def _format_compare(op, left, right, where_template):
+    """`_format_assert`'s text, followed by the "+  where" lines rendered
+    from `where_template` (see `_format_where`) only when no
+    pytest_assertrepr_compare explanation was found: upstream's
+    `_call_reprcompare` returns such an explanation in place of the whole
+    comparison's explanation, operands' "where" breakdown included."""
+    text, explained = _explain_compare(op, left, right)
+    return text if explained else text + _format_where(where_template)
+
+
+def _explain_compare(op, left, right):
+    """`_format_assert`'s text, and whether it is a
+    pytest_assertrepr_compare explanation (rather than the plain
+    `left op right` fallback)."""
     try:
         from _pytest._io.saferepr import saferepr, saferepr_unlimited
 
-        av = _assertion_verbosity if _assertion_verbosity is not None else _verbosity
+        av = _RewriteConfig().get_verbosity("assertions")
         _repr = saferepr_unlimited if av >= 2 else saferepr
         fallback = f"{_repr(left)} {op} {_repr(right)}"
     except Exception:
@@ -263,7 +294,7 @@ def _format_assert(op, left, right):
         from _pytest import outcomes
         from _pytest.assertion import truncate
     except Exception:
-        return fallback
+        return fallback, False
     try:
         cfg = _RewriteConfig()
         # pytest_assertrepr_compare plugins (pytest-icdiff, pytest-clarity)
@@ -301,13 +332,13 @@ def _format_assert(op, left, right):
 
             expl = pytest_assertrepr_compare(cfg, op, left, right)
         if not expl:
-            return fallback
+            return fallback, False
         expl = [line.replace("\n", "\\n") for line in expl]
-        return expl[0] + "".join("\n  " + line for line in expl[1:])
+        return expl[0] + "".join("\n  " + line for line in expl[1:]), True
     except outcomes.Exit:
         raise
     except Exception:
-        return fallback
+        return fallback, False
 
 
 def _explain_op(op, left, right):
@@ -365,7 +396,7 @@ def _saferepr_or_repr(obj):
             return obj.__name__
         except Exception:
             pass
-    av = _assertion_verbosity if _assertion_verbosity is not None else _verbosity
+    av = _RewriteConfig().get_verbosity("assertions")
     try:
         from _pytest._io.saferepr import DEFAULT_REPR_MAX_SIZE, saferepr, saferepr_unlimited
 
@@ -666,35 +697,6 @@ class _AssertRewriter(ast.NodeTransformer):
             comparators=[ast.Name(id=right_name, ctx=ast.Load())],
         )
 
-        # pytest parity: a failed comparison renders assertrepr_compare's
-        # explanation (saferepr'd summary, op-specific diff lines, runtime
-        # truncation), all composed by the engine's runtime helper.
-        explain = ast.Call(
-            func=ast.Attribute(
-                value=ast.Attribute(
-                    value=ast.Call(
-                        func=ast.Name(id="__import__", ctx=ast.Load()),
-                        args=[ast.Constant("pytest._rewrite")],
-                        keywords=[],
-                    ),
-                    attr="_rewrite",
-                    ctx=ast.Load(),
-                ),
-                attr="_format_assert",
-                ctx=ast.Load(),
-            ),
-            args=[
-                ast.Constant(op),
-                ast.Name(id=left_name, ctx=ast.Load()),
-                ast.Name(id=right_name, ctx=ast.Load()),
-            ],
-            keywords=[],
-        )
-        values = [
-            *self._user_msg_prefix(node),
-            ast.Constant("assert "),
-            ast.FormattedValue(value=explain, conversion=-1, format_spec=None),
-        ]
         _TRIVIAL = (
             ast.Name,
             ast.Constant,
@@ -721,16 +723,28 @@ class _AssertRewriter(ast.NodeTransformer):
             where_values.extend(
                 self._wrap_block(ast.Name(id=right_name, ctx=ast.Load()), right_desc)
             )
+
+        # pytest parity: a failed comparison renders assertrepr_compare's
+        # explanation (saferepr'd summary, op-specific diff lines, runtime
+        # truncation), all composed by the engine's runtime helper, which
+        # appends the operands' "where" lines only when there is no such
+        # explanation (upstream's _call_reprcompare).
+        operands = [
+            ast.Constant(op),
+            ast.Name(id=left_name, ctx=ast.Load()),
+            ast.Name(id=right_name, ctx=ast.Load()),
+        ]
         if len(where_values) > 1:
-            values.append(
-                ast.FormattedValue(
-                    value=self._module_helper_call(
-                        "_format_where", [ast.JoinedStr(values=where_values)]
-                    ),
-                    conversion=-1,
-                    format_spec=None,
-                )
+            explain = self._module_helper_call(
+                "_format_compare", [*operands, ast.JoinedStr(values=where_values)]
             )
+        else:
+            explain = self._module_helper_call("_format_assert", operands)
+        values = [
+            *self._user_msg_prefix(node),
+            ast.Constant("assert "),
+            ast.FormattedValue(value=explain, conversion=-1, format_spec=None),
+        ]
         message = ast.JoinedStr(values=values)
         raise_stmt = ast.Raise(
             exc=ast.Call(
