@@ -65,6 +65,7 @@ enum Event {
     InternalError(String),
     /// A worker session was interrupted (KeyboardInterrupt / pytest.exit).
     Interrupted {
+        worker: usize,
         code: i32,
         banner: Option<String>,
     },
@@ -95,6 +96,9 @@ enum Event {
 struct WorkQueue {
     num_workers: usize,
     state: Mutex<QueueState>,
+    /// Each slot's current worker process, for interrupting the workers
+    /// when only the controller got SIGINT (see `interrupt_workers`).
+    pids: Mutex<Vec<Option<u32>>>,
     /// Notified when batches become available (push_batches), or when the
     /// queue is stopped/aborted — so next_blocking() can unblock.
     ready: Condvar,
@@ -166,8 +170,52 @@ impl WorkQueue {
                 restarts,
                 batches_ready: false,
             }),
+            pids: Mutex::new(vec![None; num_workers]),
             ready: Condvar::new(),
         }
+    }
+
+    /// Record the process now serving worker slot `worker_idx`.
+    fn set_pid(&self, worker_idx: usize, pid: u32) {
+        if let Some(slot) = self
+            .pids
+            .lock()
+            .expect("worker pids lock poisoned")
+            .get_mut(worker_idx)
+        {
+            *slot = Some(pid);
+        }
+    }
+
+    /// Forget slot `worker_idx`'s process once its owner is done with it,
+    /// so its (possibly reused) pid is never signalled.
+    fn clear_pid(&self, worker_idx: usize) {
+        if let Some(slot) = self
+            .pids
+            .lock()
+            .expect("worker pids lock poisoned")
+            .get_mut(worker_idx)
+        {
+            *slot = None;
+        }
+    }
+
+    /// Send `signal` to the worker processes, except those of the slots in
+    /// `skip`. A SIGINT makes a worker end its session the way a Ctrl-C to
+    /// the whole process group does (it reports `Interrupted` and says bye).
+    #[allow(unsafe_code)]
+    fn interrupt_workers(&self, signal: libc::c_int, skip: &HashSet<usize>) {
+        let pids = self.pids.lock().expect("worker pids lock poisoned").clone();
+        pids.into_iter()
+            .enumerate()
+            .filter(|(index, _)| !skip.contains(index))
+            .filter_map(|(_, pid)| pid)
+            .for_each(|pid| {
+                if let Ok(pid) = libc::pid_t::try_from(pid) {
+                    // SAFETY: kill(2) on a child process this controller started.
+                    unsafe { libc::kill(pid, signal) };
+                }
+            });
     }
 
     /// Called by the merge loop once all workers have reported Collection:
@@ -544,7 +592,7 @@ impl Engine {
             let _ = handle.join();
         }
 
-        if maxfail_hit {
+        if maxfail_hit && self.session.keyboard_interrupt_repr.is_none() {
             // Upstream DSession: -x/--maxfail interrupts the session (exit
             // 2) with the "stopping after N failures" banner.
             self.session.stopped_after = Some(failed);
@@ -601,6 +649,53 @@ impl Engine {
         }
     }
 
+    /// How often the merge loop checks for a signal while no worker event
+    /// arrives.
+    const SIGNAL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+    /// How long the controller waits, after its own interrupt, for the
+    /// workers to report theirs before it interrupts them itself. On a
+    /// Ctrl-C the whole process group got the signal and the workers report
+    /// within milliseconds; a second SIGINT would hit them again while they
+    /// wind down (in a fixture teardown).
+    const WORKER_INTERRUPT_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
+
+    /// The controller got SIGINT (or a Python signal handler raised `err`):
+    /// end the session like upstream, where the KeyboardInterrupt escapes
+    /// DSession's event loop and `wrap_session` reports it. Stop dispatching;
+    /// the merge loop then interrupts the workers that didn't get the signal
+    /// themselves (after [`Self::WORKER_INTERRUPT_GRACE`]), so they end their
+    /// sessions as on a Ctrl-C and it drains them. A second interrupt kills
+    /// workers that keep going.
+    fn interrupt_from_controller(
+        &mut self,
+        py: Python<'_>,
+        err: &PyErr,
+        queue: &WorkQueue,
+        interrupts: usize,
+    ) {
+        queue.stop();
+        if interrupts > 1 {
+            queue.interrupt_workers(libc::SIGKILL, &HashSet::new());
+            return;
+        }
+        if err.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py) {
+            self.session.exit_code_override = Some(crate::report::exit_code::INTERRUPTED);
+            self.session.abort_banner = Some("KeyboardInterrupt".to_string());
+            // No Python frame raised it (upstream's crash line points into
+            // the queue wait in threading.py), so the line is just its name.
+            let short = crate::python::format_test_failure(py, err, "line");
+            let long = crate::python::format_test_failure(py, err, "long");
+            self.session.keyboard_interrupt_repr =
+                Some((short.trim_end().to_string(), long.trim_end().to_string()));
+        } else {
+            for line in crate::python::format_exception(py, err).lines() {
+                println!("INTERNALERROR> {line}");
+            }
+            self.session.exit_code_override = Some(crate::report::exit_code::INTERNAL_ERROR);
+        }
+    }
+
     /// Drain worker events in arrival order: stream progress, accumulate
     /// reports/extras, drive the delegated reporter, and honor the shared
     /// --maxfail budget. Returns (reports, plugin extras, failed count,
@@ -651,7 +746,41 @@ impl Engine {
         let mut seen_errors: HashSet<(String, String)> = HashSet::new();
         let mut seen_skips: HashSet<String> = HashSet::new();
         let workers = collections_pending;
-        for event in receiver {
+        // SIGINTs the controller itself got (see `interrupt_from_controller`).
+        let mut interrupts = 0usize;
+        // Workers that reported their own interrupt, and when to interrupt
+        // the others after the controller was.
+        let mut interrupted_workers: HashSet<usize> = HashSet::new();
+        let mut interrupt_workers_at: Option<std::time::Instant> = None;
+        loop {
+            let event = receiver.recv_timeout(Self::SIGNAL_POLL);
+            // The controller spends the whole run waiting here, in Rust, so
+            // Python's pending-signal flag must be checked by hand: without
+            // it a SIGINT sent only to the controller never interrupts the
+            // run. Checked after the wait too, before handling the event: on
+            // a Ctrl-C to the whole process group the workers' reports
+            // arrive right behind the signal, and handling one calls into
+            // Python, where the pending KeyboardInterrupt would be raised as
+            // an INTERNAL ERROR instead.
+            if let Err(err) = py.check_signals() {
+                interrupts += 1;
+                if line_open {
+                    println!();
+                    line_open = false;
+                }
+                self.interrupt_from_controller(py, &err, queue, interrupts);
+                interrupt_workers_at = (interrupts == 1)
+                    .then(|| std::time::Instant::now() + Self::WORKER_INTERRUPT_GRACE);
+            }
+            if interrupt_workers_at.is_some_and(|at| std::time::Instant::now() >= at) {
+                interrupt_workers_at = None;
+                queue.interrupt_workers(libc::SIGINT, &interrupted_workers);
+            }
+            let event = match event {
+                Ok(event) => event,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             match event {
                 Event::Collection {
                     worker,
@@ -906,8 +1035,15 @@ impl Engine {
                             Some(crate::report::exit_code::INTERNAL_ERROR);
                     }
                 }
-                Event::Interrupted { code, banner } => {
-                    if !maxfail_hit {
+                Event::Interrupted {
+                    worker,
+                    code,
+                    banner,
+                } => {
+                    interrupted_workers.insert(worker);
+                    // The controller's own interrupt, if any, decides how
+                    // the session ends.
+                    if !maxfail_hit && interrupts == 0 {
                         maxfail_hit = true;
                         queue.stop();
                         self.session.exit_code_override = Some(code);
@@ -1319,6 +1455,14 @@ enum WorkerHandle {
 }
 
 impl WorkerHandle {
+    fn pid(&self) -> u32 {
+        match self {
+            WorkerHandle::Spawned(child) => child.id(),
+            #[cfg(unix)]
+            WorkerHandle::Forked(pid) => u32::try_from(*pid).unwrap_or_default(),
+        }
+    }
+
     /// Reap the worker, reporting how it died. A crashed worker writes nothing
     /// about its own death, so the status is the only clue the controller has
     /// (`signal: 11 (SIGSEGV)`, `exit status: 3`, ...).
@@ -1431,6 +1575,7 @@ impl WorkerOwner {
             command.current_dir(dir);
         }
         let mut child = command.spawn()?;
+        self.queue.set_pid(self.index, child.id());
         let stdin: Box<dyn Write + Send> =
             Box::new(child.stdin.take().expect("worker stdin is piped"));
         let stdout: Box<dyn Read + Send> =
@@ -1570,6 +1715,13 @@ impl WorkerOwner {
     /// travels via env instead, since a spawned worker configures itself
     /// only after re-parsing its own env on startup).
     fn run(self, initial: Option<WorkerProc>) {
+        let (queue, index) = (Arc::clone(&self.queue), self.index);
+        self.serve(initial);
+        // Every worker this slot started has been reaped by now.
+        queue.clear_pid(index);
+    }
+
+    fn serve(self, initial: Option<WorkerProc>) {
         let was_forked = initial.is_some();
         let mut proc = match initial {
             Some(proc) => proc,
@@ -1591,6 +1743,7 @@ impl WorkerOwner {
         };
 
         if was_forked {
+            self.queue.set_pid(self.index, proc.handle.pid());
             let msg = serde_json::to_string(&ParentMsg::Workerinput {
                 payload: self.workerinput_json.clone(),
             })
@@ -1751,7 +1904,11 @@ impl WorkerOwner {
                     }
                     Some(WorkerMsg::Done) => continue 'work,
                     Some(WorkerMsg::Interrupted { code, banner }) => {
-                        let _ = self.sender.send(Event::Interrupted { code, banner });
+                        let _ = self.sender.send(Event::Interrupted {
+                            worker: self.index,
+                            code,
+                            banner,
+                        });
                         // Block until the merge loop calls queue.stop() so that
                         // the next next_blocking() call sees soft_stopped == true
                         // and returns None instead of dispatching another batch.
