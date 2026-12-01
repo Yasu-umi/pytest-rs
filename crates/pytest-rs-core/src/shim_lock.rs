@@ -15,7 +15,9 @@
 //! different releases) don't delete each other's shims on every run.
 //!
 //! `PYTEST_RS_EXE` launchers (`runner_exe`) are removed in the same pass when
-//! the interpreter they start no longer exists: nothing can use them then.
+//! the interpreter they start no longer exists (nothing can use them then)
+//! and they too went unused for [`MIN_IDLE`] (the interpreter may be missing
+//! only while its venv is recreated).
 //!
 //! Directories older builds (0.0.17 and before) extracted to
 //! `<temp dir>/pytest-rs-<version>-<hash>` are not touched: those builds
@@ -47,14 +49,19 @@ fn lock_path(dir: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// flock(2), retried when a signal interrupts a blocking wait (EINTR).
 fn flock(file: &File, operation: libc::c_int) -> std::io::Result<()> {
-    #[allow(unsafe_code)]
-    // SAFETY: flock(2) on a descriptor `file` keeps open for the call.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), operation) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+    loop {
+        #[allow(unsafe_code)]
+        // SAFETY: flock(2) on a descriptor `file` keeps open for the call.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), operation) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
     }
 }
 
@@ -180,6 +187,12 @@ pub(crate) fn remove_stale(user_dir: &Path, own: &Path, min_idle: Duration, now:
             }
         } else if kind.is_file()
             && crate::runner_exe::is_launcher_name(&name)
+            // An interpreter can be missing only for a moment (a venv being
+            // recreated): require the launcher to be unused that long too.
+            && entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| now.duration_since(modified).unwrap_or_default() >= min_idle)
             && std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|script| crate::runner_exe::launcher_interpreter(&script))
@@ -337,6 +350,25 @@ mod tests {
         assert!(live.exists());
         assert!(!dead.exists());
         assert!(!orphan.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An interpreter missing for a moment (a venv being recreated) doesn't
+    /// cost its launcher: it must also have been idle for `min_idle`.
+    #[test]
+    fn remove_stale_keeps_a_recent_launcher_of_a_missing_interpreter() {
+        let root = scratch("recent-launcher");
+        let own = shim_dir(&root, "shims-0.0.2-0000000000000002");
+        let launcher = root.join("pytest-rs-00000000000000cc");
+        std::fs::write(
+            &launcher,
+            crate::runner_exe::launcher_script(&root.join("gone").join("python")),
+        )
+        .unwrap();
+        remove_stale(&root, &own, HOUR, later(HOUR / 2));
+        assert!(launcher.exists());
+        remove_stale(&root, &own, HOUR, later(2 * HOUR));
+        assert!(!launcher.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
