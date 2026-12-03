@@ -10,9 +10,9 @@
       "file": "testing/python/approx.py",
       "status": "passed",
       "exit_code": 0,
-      "passed": 157,
+      "passed": 179,
       "failed": 0,
-      "skipped": 22,
+      "skipped": 0,
       "errors": 0,
       "deselected": 0,
       "known_failed": 0
@@ -32,9 +32,9 @@
       "file": "testing/python/fixtures.py",
       "status": "passed",
       "exit_code": 1,
-      "passed": 239,
+      "passed": 240,
       "failed": 0,
-      "skipped": 2,
+      "skipped": 1,
       "errors": 0,
       "deselected": 0,
       "known_failed": 2

@@ -13,13 +13,19 @@ from pytest._fixtures import fixture
 _FALLBACK_UID = uuid.uuid4().hex
 
 
-@fixture
+# Session-scoped with xdist's own docstrings, like pytest-xdist 3.8's, so a
+# session fixture can request them and `--fixtures` lists them the same way.
+@fixture(scope="session")
 def worker_id():
+    """Return the id of the current worker ('gw0', 'gw1', etc) or 'master'
+    if running on the master node.
+    """
     return os.environ.get("PYTEST_XDIST_WORKER", "master")
 
 
 @fixture(scope="session")
 def testrun_uid():
+    """Return the unique id of the current test."""
     return os.environ.get("PYTEST_XDIST_TESTRUNUID", _FALLBACK_UID)
 
 
