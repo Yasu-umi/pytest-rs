@@ -352,9 +352,8 @@ def render_new_option_help(new_flags: list[str]) -> str:
 #: `terminal.py`, `cacheprovider.py`, `main.py`'s collection group,
 #: `config/__init__.py`'s debugconfig group, `logging.py`), in upstream's
 #: exact group/registration order, restricted to options pytest-rs actually
-#: implements (a clap arg exists for it) — e.g. `--code-highlight` has no
-#: pytest-rs equivalent yet and is omitted rather
-#: than fabricated; xdist's own options (`-n`, `--dist`, ...) are omitted too
+#: implements (a clap arg exists for it), rather than fabricating the rest;
+#: xdist's own options (`-n`, `--dist`, ...) are omitted too
 #: since bundled xdist has no `pytest_help_group` section of its own yet
 #: (only pytest-rs-benchmark does) — matching a real pytest-xdist-less
 #: `--help`, which is what a bare nested `pytester.runpytest()` session (no
@@ -611,6 +610,12 @@ _CORE_OPTIONS: list[tuple[str, tuple[str, ...], dict[str, Any], str]] = [
         ("--color",),
         {"metavar": "color"},
         "Color terminal output (yes/no/auto)",
+    ),
+    (
+        "Reporting",
+        ("--code-highlight",),
+        {"choices": ("yes", "no")},
+        "Whether code should be highlighted (only if --color is also enabled). Default: yes.",
     ),
     (
         "Reporting",

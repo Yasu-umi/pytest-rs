@@ -48,7 +48,7 @@ impl Config {
         "pyargs",                  // interpret args as python module paths
         "disable-plugin-autoload", // disable loading plugins from entry points
     ];
-    const CORE_VALUES: [(&str, Option<char>); 45] = [
+    const CORE_VALUES: [(&str, Option<char>); 46] = [
         ("confcutdir", None),
         ("deselect", None),
         ("log-level", None),
@@ -77,6 +77,7 @@ impl Config {
         ("durations", None),
         ("durations-min", None),
         ("color", None),
+        ("code-highlight", None), // pygments source highlighting when colored: yes|no
         ("basetemp", None),
         ("import-mode", None),
         ("capture", None),
@@ -249,7 +250,7 @@ impl Config {
             .arg(
                 clap::Arg::new("collect-only")
                     .long("collect-only")
-                    .alias("co")
+                    .aliases(["co", "collectonly"])
                     .action(clap::ArgAction::SetTrue),
             )
             .arg(
@@ -275,12 +276,20 @@ impl Config {
                 .long(flag)
                 .action(clap::ArgAction::SetTrue)
                 .hide(true);
-            // --funcargs is upstream's deprecated alias for --fixtures.
-            if flag == "fixtures" {
-                arg = arg.alias("funcargs");
-            }
-            if flag == "disable-warnings" {
-                arg = arg.alias("disable-pytest-warnings");
+            // Upstream's other spellings of the same options:
+            // --funcargs is its deprecated alias for --fixtures.
+            let alias = match flag {
+                "fixtures" => Some("funcargs"),
+                "disable-warnings" => Some("disable-pytest-warnings"),
+                "setup-only" => Some("setuponly"),
+                "setup-plan" => Some("setupplan"),
+                "setup-show" => Some("setupshow"),
+                "keep-duplicates" => Some("keepduplicates"),
+                "traceconfig" => Some("trace-config"),
+                _ => None,
+            };
+            if let Some(alias) = alias {
+                arg = arg.alias(alias);
             }
             cmd = cmd.arg(arg);
         }

@@ -162,6 +162,7 @@ impl Engine {
         let nested_color = crate::tw::should_colorize(self.config.get_value("color"));
         crate::tw::set_enabled(nested_color);
         python::set_tb_color(py, nested_color);
+        python::set_code_highlight(py, self.config.get_value("code-highlight") != Some("no"));
         python::set_showlocals(
             py,
             self.config.get_flag("showlocals") && !self.config.get_flag("no-showlocals"),
