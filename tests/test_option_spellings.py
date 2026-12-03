@@ -127,6 +127,53 @@ class TestOptionSpellings(unittest.TestCase):
         # Still colored output, only the source is not highlighted.
         self.assertIn("\x1b[31m", plain)
 
+    def test_help_lists_code_highlight_like_pytest(self) -> None:
+        out = self.run_with("--help", conftest="").stdout.splitlines()
+        color = next(i for i, line in enumerate(out) if line.startswith("  --color=color"))
+        self.assertEqual(
+            out[color + 1 : color + 4],
+            [
+                "  --code-highlight={yes,no}",
+                "                        Whether code should be highlighted (only if --color is",
+                "                        also enabled). Default: yes.",
+            ],
+        )
+
+    def test_a_nested_run_puts_the_outer_traceback_settings_back(self) -> None:
+        """An in-process nested run with its own -l / --full-trace /
+        --code-highlight / -vvv leaves the outer run's settings as they were
+        (pytester runs it against freshly imported shim modules and restores
+        sys.modules afterwards, so the outer `pytest._tb` is never touched)."""
+        test = textwrap.dedent(
+            """
+            pytest_plugins = ["pytester"]
+
+            def settings():
+                from pytest import _tb
+
+                return (_tb._code_highlight, _tb._showlocals, _tb._fulltrace, _tb._truncate_args)
+
+            def test_outer(pytester):
+                before = settings()
+                pytester.makepyfile("def test_ok():\\n    pass\\n")
+                pytester.inline_run(
+                    "--code-highlight=no", "--showlocals", "--full-trace", "-vvv"
+                ).assertoutcome(passed=1)
+                assert settings() == before
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "test_nested.py").write_text(test)
+            result = subprocess.run(
+                [str(BINARY), "-p", "no:cacheprovider", "-q", "test_nested.py"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 passed", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
