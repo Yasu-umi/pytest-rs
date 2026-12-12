@@ -3,7 +3,21 @@
 Notable changes per release. The release workflow uses the matching section
 as the GitHub release notes (auto-generated notes are the fallback).
 
-## Unreleased
+## v0.0.18 (2026-12-11)
+
+### Added
+
+- pytest's other option spellings: `--collectonly`, `--keepduplicates`,
+  `--setuponly`, `--setupplan`, `--setupshow`, `--trace-config` and
+  `--full-trace` (#163, #165). `config.option` / `getoption` now carry
+  `keepduplicates`, `setuponly`, `setupplan`, `setupshow` and
+  `code_highlight` with pytest's values.
+- `--code-highlight={yes,no}`: `no` keeps colored output without
+  highlighting source in tracebacks and assertion diffs (#165).
+- Shim directories and `PYTEST_RS_EXE` launchers of other builds that are no
+  longer used are removed (an hour idle, and not in use by a running
+  process), so the per-user directory does not grow with every upgrade
+  (#156).
 
 ### Changed
 
@@ -31,8 +45,21 @@ as the GitHub release notes (auto-generated notes are the fallback).
   and imported code from a directory another user owned (#150). A directory
   another user owns or can write is refused with an error. `$XDG_RUNTIME_DIR`
   is used only when it is an existing directory of the current user (not one
-  inherited through `su` / `sudo -E`, or removed at logout). Directories of
-  older versions are not cleaned up yet (#156).
+  inherited through `su` / `sudo -E`, or removed at logout). The
+  `<temp dir>/pytest-rs-<version>-<hash>` directories of 0.0.17 and earlier
+  are left to the OS's temp cleanup.
+- Failed comparisons drop the operands' `+  where` lines under a pytest
+  assertion explanation (sequence diff, approx table), and follow the
+  verbosity at the time of the failure, like pytest (#159).
+- The `worker_id` fixture is session-scoped and both xdist fixtures carry
+  xdist's docstrings (#166).
+- `-n`: a SIGINT to the controller, or a Ctrl-C, ends the run like xdist
+  with the `KeyboardInterrupt` banner and exit status 2, and a second one
+  kills the workers without `node down` narration (#154).
+- A closed stdout (`pytest-rs ... | head`) ends the run with exit status 1
+  and no message instead of a panic with status 101 (#153).
+- `conformance/runner.py --check` also reports an unpinned test file that
+  died before running any test (#152).
 
 ## v0.0.17 (2026-11-26)
 
